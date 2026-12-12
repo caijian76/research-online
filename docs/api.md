@@ -237,7 +237,7 @@
 | 接口 | 请求 | 响应 |
 |---|---|---|
 | `GET /api/environments/{id}/snapshots` | — | `Snapshot[]` |
-| `POST /api/environments/{id}/snapshots` | `{name, description}`（名称 ≤64，描述 ≤500） | 201 `Snapshot`（status=creating，异步轮询至 ready/error） |
+| `POST /api/environments/{id}/snapshots` | `{name, description}`（名称 ≤64，描述 ≤500；环境须已停止：`desired_state=stopped` 且 `status=stopped`，否则返回 400） | 201 `Snapshot`（status=creating，异步轮询至 ready/error） |
 | `DELETE /api/environments/{id}/snapshots/{sid}` | — | `{message:"快照已删除"}` |
 | `POST /api/environments/{id}/snapshots/{sid}/restore` | —（环境须已停止） | `{message}` |
 

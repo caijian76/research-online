@@ -58,7 +58,8 @@
               <el-dropdown-menu>
                 <el-dropdown-item command="edit" :disabled="!isStoppedStatus(row.status)">编辑</el-dropdown-item>
                 <el-dropdown-item command="ports">端口</el-dropdown-item>
-                <el-dropdown-item command="snapshots" :disabled="!row.rootpv">快照</el-dropdown-item>
+                <el-dropdown-item command="snapshots"
+                  :disabled="!row.rootpv || row.desired_state !== 'stopped' || row.status !== 'stopped'">快照</el-dropdown-item>
                 <el-dropdown-item command="remove" divided>删除</el-dropdown-item>
               </el-dropdown-menu>
             </template>

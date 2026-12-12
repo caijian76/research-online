@@ -11,14 +11,14 @@
           </div>
         </div>
         <div class="head-actions">
-          <el-button type="primary" :disabled="!canManage || atLimit" @click="openCreate">
+          <el-button type="primary" :disabled="!canCreate || atLimit" @click="openCreate">
             <el-icon><Camera /></el-icon>&nbsp;创建快照
           </el-button>
         </div>
       </div>
 
-      <el-alert v-if="!canRestore" type="warning" :closable="false" show-icon style="margin-bottom: 12px"
-        title="当前环境未停止：可以创建和删除快照；恢复快照需先停止环境。" />
+      <el-alert v-if="!isStopped" type="warning" :closable="false" show-icon style="margin-bottom: 12px"
+        title="当前环境未停止，快照功能不可用，请先停止环境。" />
       <el-alert v-else type="info" :closable="false" show-icon style="margin-bottom: 12px"
         title="快照保存在集群存储中。恢复快照会用快照内容覆盖当前根文件系统数据，且不可撤销。" />
 
@@ -98,9 +98,11 @@ const SNAPSHOT_LIMIT = 5
 const atLimit = computed(() => snapshots.value.length >= SNAPSHOT_LIMIT)
 const hasCreating = computed(() => snapshots.value.some((s) => s.status === 'creating'))
 const canManage = computed(() => !!props.env?.rootpv)
-const canRestore = computed(() => canManage.value
+const isStopped = computed(() => canManage.value
   && props.env?.desired_state === 'stopped'
   && props.env?.status === 'stopped')
+const canCreate = computed(() => isStopped.value)
+const canRestore = computed(() => isStopped.value)
 
 function snapshotStatus(s) {
   if (s === 'ready') return { label: '可用', type: 'success' }
@@ -152,6 +154,10 @@ function openCreate() {
 }
 
 async function create() {
+  if (!canCreate.value) {
+    ElMessage.warning('请先停止环境后再创建快照')
+    return
+  }
   if (snapshots.value.length >= SNAPSHOT_LIMIT) {
     ElMessage.warning('每个环境最多同时保存 5 个快照，请先删除旧快照')
     return

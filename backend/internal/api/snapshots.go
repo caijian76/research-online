@@ -26,6 +26,20 @@ func (s *Server) persistentEnvForSnapshot(w http.ResponseWriter, r *http.Request
 	return env
 }
 
+// stoppedEnvForSnapshot 要求环境已停止，避免在根文件系统仍在写入时打快照。
+func (s *Server) stoppedEnvForSnapshot(w http.ResponseWriter, r *http.Request, u *models.User) *models.Environment {
+	env := s.persistentEnvForSnapshot(w, r, u)
+	if env == nil {
+		return nil
+	}
+	s.syncEnv(r, env)
+	if env.DesiredState != "stopped" || env.Status != "stopped" {
+		writeError(w, http.StatusBadRequest, "请先停止环境后再创建快照")
+		return nil
+	}
+	return env
+}
+
 func (s *Server) stoppedEnvForRestore(w http.ResponseWriter, r *http.Request, u *models.User) *models.Environment {
 	env := s.persistentEnvForSnapshot(w, r, u)
 	if env == nil {
@@ -88,7 +102,7 @@ func (s *Server) handleListSnapshots(w http.ResponseWriter, r *http.Request, u *
 }
 
 func (s *Server) handleCreateSnapshot(w http.ResponseWriter, r *http.Request, u *models.User) {
-	env := s.persistentEnvForSnapshot(w, r, u)
+	env := s.stoppedEnvForSnapshot(w, r, u)
 	if env == nil {
 		return
 	}
@@ -136,13 +150,6 @@ func (s *Server) handleCreateSnapshot(w http.ResponseWriter, r *http.Request, u 
 	k8sName, err := newSnapshotObjectName()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "生成快照标识失败: "+err.Error())
-		return
-	}
-	syncCtx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-	err = s.kube.SyncEnvironmentFilesystem(syncCtx, env)
-	cancel()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "刷新环境文件系统失败，请确认环境运行正常后重试: "+err.Error())
 		return
 	}
 	if err := s.kube.CreateVolumeSnapshot(r.Context(), env.Namespace, env.PVCName, k8sName, env.PodName); err != nil {
