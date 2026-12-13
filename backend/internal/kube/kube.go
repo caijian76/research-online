@@ -432,7 +432,11 @@ func (c *Client) buildPod(e *models.Environment, sshPassword, vncPassword, coder
 	}
 	if e.CoderEnabled && e.CoderPort > 0 {
 		services += ",codeserver"
-		envVars = append(envVars, corev1.EnvVar{Name: "CODESERVER_PW", Value: coderPassword})
+		// 工作区镜像需将 CODER_BASE_URL 传给 coderaft 的 --base-url。
+		envVars = append(envVars,
+			corev1.EnvVar{Name: "CODESERVER_PW", Value: coderPassword},
+			corev1.EnvVar{Name: "CODER_BASE_URL", Value: fmt.Sprintf("/api/environments/%d/coder/", e.ID)},
+		)
 		ports = append(ports, corev1.ContainerPort{Name: "coder", ContainerPort: e.CoderPort, Protocol: corev1.ProtocolTCP})
 	}
 	if e.JupyterEnabled && e.JupyterPort > 0 {

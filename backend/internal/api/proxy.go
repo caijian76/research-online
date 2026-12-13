@@ -110,10 +110,10 @@ func (s *Server) handleEnvProxy(kind string) http.HandlerFunc {
 			return
 		}
 		prefix := fmt.Sprintf("/api/environments/%d/%s", env.ID, kind)
-		// Jupyter 的 base_url 就是该代理前缀，必须原样转发完整路径；
-		// noVNC/coderaft 仍按根路径提供，需要剥掉前缀。
+		// Jupyter 与 Coder 的 base_url 就是该代理前缀，必须原样转发完整路径；
+		// noVNC 仍按根路径提供，需要剥掉前缀。
 		rest := r.URL.Path
-		if kind != "jupyter" {
+		if kind != "jupyter" && kind != "coder" {
 			rest = strings.TrimPrefix(r.URL.Path, prefix)
 			if rest == "" {
 				rest = "/"
