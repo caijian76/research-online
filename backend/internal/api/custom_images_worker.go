@@ -134,12 +134,23 @@ func (w *imageWorker) run(id int64, stop <-chan struct{}) {
 	}
 
 	fail := func(msg string) {
-		msg = strings.TrimSpace(msg)
-		if len(msg) > 2000 {
-			msg = msg[len(msg)-2000:]
+		msg = truncateFailureMessage(msg, 2000)
+		var markErr error
+		for attempt := 1; attempt <= 3; attempt++ {
+			attemptCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			markErr = s.db.UpdateCustomImageFailed(attemptCtx, id, msg)
+			cancel()
+			if markErr == nil {
+				break
+			}
+			log.Printf("image worker %d: mark failed (attempt %d): %v", id, attempt, markErr)
+			if attempt < 3 {
+				time.Sleep(time.Duration(attempt) * 200 * time.Millisecond)
+			}
 		}
-		if err := s.db.UpdateCustomImageFailed(ctx, id, msg); err != nil {
-			log.Printf("image worker %d: mark failed: %v", id, err)
+		if markErr != nil {
+			log.Printf("image worker %d: mark failed permanently: %v", id, markErr)
+			return
 		}
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		s.kube.DeleteImageBuildResources(cleanupCtx, ns, jobName, pvcName, secretName)
@@ -292,6 +303,18 @@ func (w *imageWorker) run(id int64, stop <-chan struct{}) {
 			time.Sleep(3 * time.Second)
 		}
 	}
+}
+
+func truncateFailureMessage(msg string, maxRunes int) string {
+	msg = strings.TrimSpace(strings.ToValidUTF8(msg, "\uFFFD"))
+	if maxRunes <= 0 {
+		return msg
+	}
+	runes := []rune(msg)
+	if len(runes) <= maxRunes {
+		return msg
+	}
+	return string(runes[len(runes)-maxRunes:])
 }
 
 func (s *Server) StartImageWorker(stop <-chan struct{}) {

@@ -385,8 +385,8 @@ func (d *DB) Seed(ctx context.Context, adminUser, adminPass string) error {
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	insertTemplate := `INSERT INTO templates
-		(category_id, name, description, image, rootpv, ephemeral, cpu_milli, mem_mi, storage_gi, ssh_port, vnc_port, coder_port, jupyter_port, graphical, coder_enabled, jupyter_enabled, enabled)
-		VALUES ((SELECT id FROM template_categories WHERE code=$1),$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`
+		(category_id, name, description, image, image_display, rootpv, ephemeral, cpu_milli, mem_mi, storage_gi, ssh_port, vnc_port, coder_port, jupyter_port, graphical, coder_enabled, jupyter_enabled, enabled)
+		VALUES ((SELECT id FROM template_categories WHERE code=$1),$2,$3,$4,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`
 
 	osTemplates := []struct {
 		name, description, image string
@@ -673,8 +673,18 @@ func (d *DB) UpdateUnit(ctx context.Context, id int64, name, desc string, cpu, m
 }
 
 func (d *DB) DeleteUnit(ctx context.Context, id int64) error {
-	_, err := d.pool.Exec(ctx, `DELETE FROM units WHERE id=$1`, id)
-	return err
+	tx, err := d.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `UPDATE custom_images SET owner_unit_id=NULL WHERE owner_unit_id=$1 AND status='purged'`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM units WHERE id=$1`, id); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (d *DB) SumUnitLimits(ctx context.Context) (models.PlatformLimits, error) {

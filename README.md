@@ -156,10 +156,10 @@ make release   # 构建并部署
 脚本会：
 
 1. 构建 Vue 前端到 `backend/web`；
-2. 编译 Go 后端（静态二进制）；
+2. 编译 Go 后端（静态二进制）、`rpimage-export` 与 `crane`；
 3. 构建后端镜像 `research-platform-backend:1.0.0`；
-4. 拉取 PostgreSQL 与工作区镜像；
-5. 通过 `podman save` + `ctr images import` 导入 Kubernetes containerd，并补打 `docker.io/library/...` 标签。
+4. 构建自定义镜像构建器 `research-platform-image-builder:dev`，并推送到 `${CUSTOM_IMAGE_REGISTRY:-sealos.hub:5000}/library/research-platform-image-builder:dev`（需要本地仓库凭证文件，默认读取 `REGISTRY_AUTHFILE=/root/.docker/config.json`，缺失时仅告警）；
+5. 通过 `podman save` + `ctr images import` 导入后端镜像到 Kubernetes containerd，并补打 `docker.io/library/research-platform-backend:1.0.0` 标签。
 
 > 构建过程使用 `TMPDIR=/var/tmp`，避免根分区空间不足。
 
@@ -170,7 +170,9 @@ cd /root/research-platform
 bash scripts/deploy.sh
 ```
 
-脚本会应用 `deploy/` 下清单、将 ConfigMap 的 `PUBLIC_HOST` 自动设置为节点 InternalIP，并等待 PostgreSQL 与后端 rollout 完成。
+脚本会应用 `deploy/` 下清单、尝试从 `REGISTRY_AUTHFILE`（默认 `/root/.docker/config.json`）创建或更新 `research-system` 下的 `research-registry-auth` Secret、将 ConfigMap 的 `PUBLIC_HOST` 与 `CUSTOM_IMAGE_REGISTRY_ALIAS_IP` 自动设置为节点 InternalIP，并等待 PostgreSQL 与后端 rollout 完成。
+
+`research-registry-auth` 文件会被挂载到后端容器的 `/etc/registry-auth/config.json`，用于后端访问私有镜像仓库，同时后端创建的镜像构建 Job 会使用同一份仓库凭证。修改仓库凭证后重新执行 `scripts/deploy.sh` 即可更新 Secret；若未提供凭证文件，部署仍会继续但自定义镜像构建可能因无法推拉镜像而失败。
 
 访问地址：
 
@@ -234,6 +236,18 @@ http://<NodeIP>:30080
 | `ADMIN_USERNAME` | `admin` | 首次初始化创建的平台管理员用户名 |
 | `UNIT_NS_PREFIX` | `research-unit-` | 二级单位命名空间前缀（后端会拒绝删除非该前缀的 NS） |
 | `PLATFORM_STORAGE_GI` | `60` | 平台存储总资源的兜底值（平台设置为空时使用） |
+| `PLATFORM_ARCH` | `amd64` | 自定义镜像构建目标架构 |
+| `CUSTOM_IMAGES_ENABLED` | `false` | 是否启用自定义镜像制作（`deploy` 清单默认设为 `true`） |
+| `CUSTOM_IMAGE_REGISTRY` | `sealos.hub:5000` | 自定义镜像私有仓库地址 |
+| `CUSTOM_IMAGE_REPOSITORY` | `research-platform/custom-images` | 自定义镜像仓库路径 |
+| `CUSTOM_IMAGE_BUILDER_IMAGE` | `sealos.hub:5000/library/research-platform-image-builder:dev` | 镜像构建 Job 使用的 builder 镜像 |
+| `CUSTOM_IMAGE_REGISTRY_INSECURE` | `true` | 是否允许以 HTTP / 跳过 TLS 访问自定义镜像仓库 |
+| `CUSTOM_IMAGE_REGISTRY_AUTH_FILE` | 空 | 后端容器内仓库凭证文件路径（`deploy` 清单为 `/etc/registry-auth/config.json`） |
+| `CUSTOM_IMAGE_REGISTRY_ALIAS_HOST` | 仓库主机名（不含端口） | 集群内访问仓库时用于 hosts 映射的主机名 |
+| `CUSTOM_IMAGE_REGISTRY_ALIAS_IP` | 空 | 仓库主机名映射的 IP；`deploy.sh` 会自动写入节点 InternalIP |
+| `CUSTOM_IMAGE_BUILD_TIMEOUT_MINUTES` | `30` | 单个镜像构建超时时间（分钟） |
+| `CUSTOM_IMAGE_MAX_CONCURRENT` | `2` | 后端同时执行的镜像构建数上限 |
+| `CUSTOM_IMAGE_MAX_LAYER_GI` | `5` | 构建层临时目录的容量上限（GiB） |
 
 ### Secret（`research-platform-secrets`）
 
@@ -243,6 +257,10 @@ http://<NodeIP>:30080
 | `JWT_SECRET` | 登录 JWT 签名密钥（令牌有效期 24 小时） |
 | `SECRET_KEY` | AES-GCM 密钥，用于加密环境 root/VNC 密码。**更换后旧密码无法解密** |
 | `ADMIN_PASSWORD` | 首次初始化管理员密码（已有用户时不会覆盖） |
+
+### Secret（`research-registry-auth`）
+
+由 `scripts/deploy.sh` 根据本地仓库凭证文件（`REGISTRY_AUTHFILE`，默认 `/root/.docker/config.json`）创建或更新，键名为 `config.json`，以只读方式挂载到后端容器的 `/etc/registry-auth/config.json`。该凭证用于后端与私有仓库交互及镜像构建 Job 推拉镜像；未创建时自定义镜像功能可能失败。
 
 ### 后端内置环境变量
 

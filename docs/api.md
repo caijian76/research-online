@@ -56,10 +56,17 @@
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | id, category_id | int64 | |
-| category_code, category_name, name, description, image | string | |
+| category_code, category_name, name, description, image | string | image 为实际运行镜像（自定义镜像为 repository@digest） |
+| image_display | string | 页面展示用镜像地址（自定义镜像为 repository:tag） |
 | rootpv, ephemeral, graphical, coder_enabled, jupyter_enabled, enabled | bool | |
 | cpu_milli, mem_mi, storage_gi | int64 | 默认规格 |
 | ssh_port, vnc_port, coder_port, jupyter_port | int32 | 容器端口 |
+| custom_image_id | int64? | 绑定的自定义镜像 ID |
+| custom_image_name, custom_image_tag, custom_image_status | string? | 列表/详情填充 |
+| scope | string | `platform`（平台模板）/ `unit`（本单位模板） |
+| unit_id | int64? | 本单位模板所属单位 ID |
+| unit_name, created_by_name | string? | 填充字段 |
+| created_by | int64 | 创建者用户 ID |
 | services | array | `[{id?, name, port, description}]` |
 | created_at | time | |
 
@@ -69,7 +76,9 @@
 |---|---|---|
 | id, unit_id, user_id, template_id | int64 | |
 | name, pod_name, namespace, pvc_name | string | name 即主机名/Pod 名 |
-| image | string | |
+| image | string | 实际运行镜像（创建时固定为 digest） |
+| image_display | string | 页面展示用镜像地址（自定义镜像为 repository:tag） |
+| custom_image_id | int64? | 绑定的自定义镜像 ID |
 | cpu_milli, mem_mi, storage_gi | int64 | 实际分配 |
 | rootpv, graphical, coder_enabled, jupyter_enabled | bool | |
 | shm_enabled, shm_mi | bool/int64 | /dev/shm |
@@ -101,6 +110,8 @@
 
 - **SharedStorage**：`id, user_id, unit_id, name, pvc_name, namespace, size_gi, pvc_status, created_at, username?, unit_name?`
 - **Snapshot**：`id, env_id, name, description, k8s_name, status(creating|ready|error), size_bytes, error?, created_at`
+- **CustomImage**：`id, name, description, repository, tag, image_ref, status(queued|preparing|building|verifying|ready|failed|retired|purged), base_image_ref, base_image_digest, architecture, manifest_digest, config_digest, layer_digest, compressed_size, uncompressed_size, source_snapshot_id, source_snapshot_name, source_env_id, source_env_name, source_env_namespace, source_env_pod_name, source_template_id, source_template_name, owner_unit_id?, owner_unit_name?, created_by, created_by_name, created_at, started_at?, finished_at?, build_job_namespace, build_job_name, build_pvc_name, error, retired_at?, retired_by_name?, purged_at?, purged_by_name?, template_refs, env_refs`
+- **SourceSnapshot**：`snapshot_id, snapshot_name, description, k8s_name, status, size_bytes, created_at, env_id, env_name, pod_name, pvc_name, namespace, unit_id, unit_name, user_id, username, template_id, template_name, image, rootpv, buildable, build_block_reason?, active_builds`
 - **AuditLog**：`id, user_id, username, action, target, detail, created_at`
 - **PlatformLimits**：`cpu_milli, mem_mi, storage_gi, ephemeral_storage_mi`
 - **Overview**：`nodes[{name, cpu_milli, mem_mi, ready, role}], cluster_cpu_milli, cluster_mem_mi, platform_limits{}, allocated{}, unit_count, user_count, env_count, running_env_count, storage_class, shared_storage_class`
@@ -113,7 +124,7 @@
 | `GET /api/version` | — | `{version}` |
 | `GET /api/healthz` | — | `{status:"ok", time}`；DB 异常返回 503 |
 | `POST /api/auth/login` | `{username, password}` | `{token, user: User}`；401 密码错误，403 账号禁用 |
-| `GET /api/events` | WebSocket，可选 `?token=` | 服务端先发 `{type:"ready"}`，之后 `{type:"change", scopes:[...], ts}`；scope ∈ environments / env / ports / snapshots / storages / unit / units / users / templates / settings / audit / overview |
+| `GET /api/events` | WebSocket，可选 `?token=` | 服务端先发 `{type:"ready"}`，之后 `{type:"change", scopes:[...], ts}`；scope ∈ environments / env / ports / snapshots / storages / unit / units / users / templates / settings / images / audit / overview |
 
 ## 3. 当前用户
 
@@ -310,6 +321,8 @@
 | `DELETE /api/custom-images/{id}` | — | `CustomImage`（物理删除；被模板或环境引用时 409；tag 永久不可复用） |
 
 模板接口新增 `custom_image_id`：选择自定义镜像时由后端把 `image` 固定为镜像 digest，同时返回 `image_display`（`repository:tag`）用于页面展示；环境创建时实际镜像 `image` 仍保存 digest，`image_display` 返回 `repository:tag`，Pod/RootPV 始终按 digest 运行。
+
+模板可见性：`scope=platform` 的平台模板对所有用户可见；`scope=unit` 的本单位模板仅所属单位成员可见且只能由本单位二级管理员维护。
 
 制作期间来源快照和来源环境禁止删除；环境运行不受影响。
 

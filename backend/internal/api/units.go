@@ -223,6 +223,15 @@ func (s *Server) handleDeleteUnit(w http.ResponseWriter, r *http.Request, u *mod
 		writeError(w, http.StatusConflict, "该单位下仍有本单位模板，请先删除全部本单位模板再删除单位")
 		return
 	}
+	customImageCount, err := s.db.CountCustomImagesByUnit(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if customImageCount > 0 {
+		writeError(w, http.StatusConflict, "该单位下仍有自定义镜像，请先删除全部自定义镜像再删除单位")
+		return
+	}
 	if err := s.kube.DeleteUnitNamespace(r.Context(), unit.Namespace); err != nil {
 		writeError(w, http.StatusInternalServerError, "删除单位命名空间失败: "+err.Error())
 		return

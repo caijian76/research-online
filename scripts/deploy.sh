@@ -8,6 +8,16 @@ kubectl apply -f "$ROOT/deploy/00-namespace-rbac.yaml"
 kubectl apply -f "$ROOT/deploy/01-postgres.yaml"
 kubectl apply -f "$ROOT/deploy/02-secrets-config.yaml"
 
+REGISTRY_AUTHFILE="${REGISTRY_AUTHFILE:-/root/.docker/config.json}"
+if [ -f "$REGISTRY_AUTHFILE" ]; then
+  echo "==> applying registry auth secret"
+  kubectl -n research-system create secret generic research-registry-auth \
+    --from-file=config.json="$REGISTRY_AUTHFILE" \
+    --dry-run=client -o yaml | kubectl apply -f -
+else
+  echo "WARN: $REGISTRY_AUTHFILE not found, skip research-registry-auth secret; custom image builds may fail without registry credentials"
+fi
+
 NODE_IP="$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')"
 if [ -n "$NODE_IP" ]; then
   echo "==> public host: $NODE_IP"

@@ -232,6 +232,12 @@ func (d *DB) CountActiveBuildsBySnapshot(ctx context.Context, snapshotID int64) 
 	return n, err
 }
 
+func (d *DB) CountCustomImagesByUnit(ctx context.Context, unitID int64) (int, error) {
+	var n int
+	err := d.pool.QueryRow(ctx, `SELECT count(*) FROM custom_images WHERE owner_unit_id=$1 AND status<>'purged'`, unitID).Scan(&n)
+	return n, err
+}
+
 func (d *DB) CountActiveBuildsByEnv(ctx context.Context, envID int64) (int, error) {
 	var n int
 	err := d.pool.QueryRow(ctx, `SELECT count(*) FROM custom_images WHERE source_env_id=$1 AND status IN ('queued','preparing','building','verifying')`, envID).Scan(&n)
