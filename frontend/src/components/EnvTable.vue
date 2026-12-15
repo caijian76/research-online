@@ -4,8 +4,13 @@
       <el-table-column label="主机名称" min-width="190">
         <template #default="{ row }">
           <div style="font-weight: 600">{{ row.name }}</div>
-          <div class="small muted">{{ row.template_name || '容器模板' }}</div>
-          <div v-if="row.image_display" class="small muted mono" style="word-break: break-all" :title="row.image">{{ row.image_display }}</div>
+          <el-tooltip v-if="row.image_display || row.image" placement="top" effect="light" :show-after="200">
+            <template #content>
+              <div class="tpl-image-tip mono">{{ row.image_display || row.image }}</div>
+            </template>
+            <div class="small muted tpl-name-hover">{{ row.template_name || '容器模板' }}</div>
+          </el-tooltip>
+          <div v-else class="small muted">{{ row.template_name || '容器模板' }}</div>
         </template>
       </el-table-column>
       <el-table-column label="单位 / 用户" min-width="150">
@@ -526,6 +531,16 @@ async function remove(row) {
 </script>
 
 <style scoped>
+.tpl-name-hover {
+  display: inline-block;
+  cursor: help;
+  border-bottom: 1px dashed var(--el-border-color);
+}
+.tpl-image-tip {
+  max-width: 520px;
+  word-break: break-all;
+  line-height: 1.5;
+}
 .port-grid-row {
   line-height: 22px;
   white-space: nowrap;
