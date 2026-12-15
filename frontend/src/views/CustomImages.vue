@@ -24,9 +24,9 @@
         </el-table-column>
         <el-table-column label="来源" min-width="220">
           <template #default="{ row }">
-            <div>快照：{{ row.source_snapshot_name || '-' }}</div>
-            <div class="small muted">环境：{{ row.source_env_name || '-' }}<span v-if="row.source_template_name"> · 模板：{{ row.source_template_name }}</span></div>
-            <div v-if="row.owner_unit_name" class="small muted">单位：{{ row.owner_unit_name }}</div>
+            <div class="small muted">模板：{{ row.source_template_name || '-' }}</div>
+            <div class="small muted">环境：{{ row.source_env_name || '-' }}</div>
+            <div class="small muted">快照：{{ row.source_snapshot_name || '-' }}</div>
           </template>
         </el-table-column>
         <el-table-column label="基础镜像 / 产物" min-width="250">
