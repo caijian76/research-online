@@ -264,6 +264,10 @@
 | `PATCH /api/units/{id}/members/{uid}` | `{role, cpu_milli, mem_mi, storage_gi, password?, display_name?}` | `Membership` |
 | `DELETE /api/units/{id}/members/{uid}` | — | `{message:"成员已移除"}` |
 | `GET /api/units/{id}/environments` | — | `Environment[]` |
+| `GET /api/units/{id}/templates` | — | 本单位模板 `Template[]`（含停用） |
+| `POST /api/units/{id}/templates` | `Template`（`scope=unit`、`unit_id` 由后端强制写入） | 201 `Template` |
+| `PATCH /api/units/{id}/templates/{tid}` | `Template` | `Template`（仅可编辑本单位模板） |
+| `DELETE /api/units/{id}/templates/{tid}` | — | `{message:"模板已删除"}` |
 
 约束：
 
@@ -293,6 +297,22 @@
 | `GET /api/admin/environments` | — | `Environment[]`（全平台） |
 | `GET /api/admin/audit-logs` | query：`page`(≥1)、`page_size`(默认 20，≤500)、`username`、`action`、`keyword`、`from`、`to`(RFC3339) | `{items: AuditLog[], total, page, page_size}` |
 | `DELETE /api/admin/audit-logs` | query：`days`(默认 7，1–3650)、`dry_run=1` | dry_run：`{days, cutoff, count, dry_run:true}`；实际删除：`{days, cutoff, deleted}` |
+
+## 8.1 自定义镜像（平台管理员 / 二级管理员）
+
+| 接口 | 请求 | 响应 |
+|---|---|---|
+| `GET /api/custom-images` | query：`status` 可选 | `CustomImage[]`；平台管理员看全部，二级管理员看本单位创建的镜像 |
+| `GET /api/custom-images/{id}` | — | `CustomImage` |
+| `GET /api/custom-images/source-snapshots` | — | `SourceSnapshot[]`（已就绪、可制作的 RootPV 环境快照） |
+| `POST /api/custom-images` | `{snapshot_id, name, description, tag, confirm_publication}` | 202 `CustomImage`（status=queued，后台 Job 异步制作） |
+| `POST /api/custom-images/{id}/retire` | — | `CustomImage`（下架；被模板引用时 409） |
+| `DELETE /api/custom-images/{id}` | — | `CustomImage`（物理删除；被模板或环境引用时 409；tag 永久不可复用） |
+
+模板接口新增 `custom_image_id`：选择自定义镜像时由后端把 `image` 固定为镜像 digest，同时返回 `image_display`（`repository:tag`）用于页面展示；环境创建时实际镜像 `image` 仍保存 digest，`image_display` 返回 `repository:tag`，Pod/RootPV 始终按 digest 运行。
+
+制作期间来源快照和来源环境禁止删除；环境运行不受影响。
+
 
 ## 9. 静态资源
 

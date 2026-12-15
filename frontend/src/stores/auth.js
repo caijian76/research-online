@@ -6,7 +6,8 @@ export const useAuth = defineStore('auth', {
   state: () => ({
     token: localStorage.getItem('rp_token') || '',
     user: JSON.parse(localStorage.getItem('rp_user') || 'null'),
-    memberships: []
+    memberships: [],
+    membershipsLoaded: false
   }),
   getters: {
     isAdmin: (s) => !!s.user?.is_platform_admin,
@@ -26,6 +27,7 @@ export const useAuth = defineStore('auth', {
       const data = await api.get('/me')
       this.user = data.user
       this.memberships = data.memberships || []
+      this.membershipsLoaded = true
       localStorage.setItem('rp_user', JSON.stringify(data.user))
       return data
     },
@@ -34,6 +36,7 @@ export const useAuth = defineStore('auth', {
       this.token = ''
       this.user = null
       this.memberships = []
+      this.membershipsLoaded = false
       localStorage.removeItem('rp_token')
       localStorage.removeItem('rp_user')
     }

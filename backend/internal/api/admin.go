@@ -237,7 +237,22 @@ func validUsername(name string) bool {
 }
 
 func (s *Server) handleListTemplates(w http.ResponseWriter, r *http.Request, u *models.User) {
-	templates, err := s.db.ListTemplates(r.Context(), false)
+	var templates []models.Template
+	var err error
+	if u.IsPlatformAdmin {
+		templates, err = s.db.ListTemplatesForUser(r.Context(), true, nil)
+	} else {
+		ms, mErr := s.db.ListUserMemberships(r.Context(), u.ID)
+		if mErr != nil {
+			writeError(w, http.StatusInternalServerError, mErr.Error())
+			return
+		}
+		units := make([]int64, 0, len(ms))
+		for _, m := range ms {
+			units = append(units, m.UnitID)
+		}
+		templates, err = s.db.ListTemplatesForUser(r.Context(), false, units)
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -246,7 +261,7 @@ func (s *Server) handleListTemplates(w http.ResponseWriter, r *http.Request, u *
 }
 
 func (s *Server) handleAdminListTemplates(w http.ResponseWriter, r *http.Request, u *models.User) {
-	templates, err := s.db.ListTemplates(r.Context(), true)
+	templates, err := s.db.ListPlatformTemplates(r.Context(), true)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -267,6 +282,14 @@ func (s *Server) handleCreateTemplate(w http.ResponseWriter, r *http.Request, u 
 	var req models.Template
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	req.Scope = "platform"
+	req.UnitID = nil
+	req.CreatedBy = u.ID
+	req.CreatedByName = u.Username
+	if msg := s.applyTemplateCustomImage(r, &req, nil); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 	if msg := validateTemplate(req); msg != "" {
@@ -308,6 +331,14 @@ func (s *Server) handleUpdateTemplate(w http.ResponseWriter, r *http.Request, u 
 		return
 	}
 	req.ID = id
+	req.Scope = "platform"
+	req.UnitID = nil
+	req.CreatedBy = existing.CreatedBy
+	req.CreatedByName = existing.CreatedByName
+	if msg := s.applyTemplateCustomImage(r, &req, nil); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
 	if msg := validateTemplate(req); msg != "" {
 		writeError(w, http.StatusBadRequest, msg)
 		return
@@ -441,5 +472,31 @@ func validateTemplate(t models.Template) string {
 	if !strings.Contains(t.Image, ":") && !strings.Contains(t.Image, "@") {
 		return "镜像建议使用明确的 tag，例如 ubuntu:22.04"
 	}
+	return ""
+}
+
+func (s *Server) applyTemplateCustomImage(r *http.Request, t *models.Template, allowedUnitID *int64) string {
+	if t.CustomImageID != nil && *t.CustomImageID > 0 {
+		img, err := s.db.GetCustomImage(r.Context(), *t.CustomImageID)
+		if err != nil {
+			return "所选自定义镜像不存在"
+		}
+		if img.Status != "ready" {
+			return "只能选择已发布的自定义镜像"
+		}
+		if allowedUnitID != nil && (img.OwnerUnitID == nil || *img.OwnerUnitID != *allowedUnitID) {
+			return "单位模板只能选择本单位创建的自定义镜像"
+		}
+		if img.ManifestDigest == "" {
+			return "自定义镜像缺少 digest，不能绑定"
+		}
+		id := img.ID
+		t.CustomImageID = &id
+		t.Image = img.Repository + "@" + img.ManifestDigest
+		t.ImageDisplay = img.Repository + ":" + img.Tag
+		return ""
+	}
+	t.CustomImageID = nil
+	t.ImageDisplay = t.Image
 	return ""
 }

@@ -98,6 +98,7 @@
             <EnvTable :envs="envs" :loading="envLoading" empty-text="该单位还没有科研环境" @reload="loadEnvs" />
           </div>
         </el-tab-pane>
+
       </el-tabs>
 
       <div v-else class="panel">

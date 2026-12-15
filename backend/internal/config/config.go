@@ -4,6 +4,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type Config struct {
@@ -18,6 +19,20 @@ type Config struct {
 	AdminUsername      string
 	AdminPassword      string
 	PlatformStorageGi  int64
+
+	PlatformArch string
+
+	CustomImagesEnabled          bool
+	CustomImageRegistry          string
+	CustomImageRepository        string
+	CustomImageBuilderImage      string
+	CustomImageRegistryAuth      string
+	CustomImageRegistryInsecure  bool
+	CustomImageRegistryAliasHost string
+	CustomImageRegistryAliasIP   string
+	CustomImageBuildTimeout      time.Duration
+	CustomImageMaxConcurrent     int
+	CustomImageMaxLayerBytes     int64
 }
 
 func getenv(key, def string) string {
@@ -27,10 +42,41 @@ func getenv(key, def string) string {
 	return def
 }
 
+func getenvBool(key string, def bool) bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	if v == "" {
+		return def
+	}
+	return v == "1" || v == "true" || v == "yes" || v == "on"
+}
+
 func Load() Config {
 	storageGi, _ := strconv.ParseInt(getenv("PLATFORM_STORAGE_GI", "60"), 10, 64)
 	if storageGi <= 0 {
 		storageGi = 60
+	}
+	timeoutMin, _ := strconv.Atoi(getenv("CUSTOM_IMAGE_BUILD_TIMEOUT_MINUTES", "30"))
+	if timeoutMin <= 0 {
+		timeoutMin = 30
+	}
+	maxConcurrent, _ := strconv.Atoi(getenv("CUSTOM_IMAGE_MAX_CONCURRENT", "2"))
+	if maxConcurrent <= 0 {
+		maxConcurrent = 2
+	}
+	maxLayerGi, _ := strconv.ParseInt(getenv("CUSTOM_IMAGE_MAX_LAYER_GI", "5"), 10, 64)
+	if maxLayerGi <= 0 {
+		maxLayerGi = 5
+	}
+	registry := strings.TrimSpace(getenv("CUSTOM_IMAGE_REGISTRY", "sealos.hub:5000"))
+	repoPath := strings.TrimSpace(getenv("CUSTOM_IMAGE_REPOSITORY", "research-platform/custom-images"))
+	fullRepo := strings.TrimSuffix(registry, "/") + "/" + strings.Trim(repoPath, "/")
+	arch := strings.TrimSpace(getenv("PLATFORM_ARCH", "amd64"))
+	aliasHost := strings.TrimSpace(getenv("CUSTOM_IMAGE_REGISTRY_ALIAS_HOST", ""))
+	if aliasHost == "" {
+		aliasHost = registry
+		if i := strings.Index(aliasHost, ":"); i > 0 {
+			aliasHost = aliasHost[:i]
+		}
 	}
 	return Config{
 		ListenAddr:         getenv("LISTEN_ADDR", ":8080"),
@@ -44,5 +90,18 @@ func Load() Config {
 		AdminUsername:      getenv("ADMIN_USERNAME", "admin"),
 		AdminPassword:      getenv("ADMIN_PASSWORD", "Admin@12345"),
 		PlatformStorageGi:  storageGi,
+		PlatformArch:       arch,
+
+		CustomImagesEnabled:          getenvBool("CUSTOM_IMAGES_ENABLED", false),
+		CustomImageRegistry:          registry,
+		CustomImageRepository:        fullRepo,
+		CustomImageBuilderImage:      getenv("CUSTOM_IMAGE_BUILDER_IMAGE", "sealos.hub:5000/library/research-platform-image-builder:dev"),
+		CustomImageRegistryAuth:      getenv("CUSTOM_IMAGE_REGISTRY_AUTH_FILE", ""),
+		CustomImageRegistryInsecure:  getenvBool("CUSTOM_IMAGE_REGISTRY_INSECURE", true),
+		CustomImageRegistryAliasHost: aliasHost,
+		CustomImageRegistryAliasIP:   strings.TrimSpace(getenv("CUSTOM_IMAGE_REGISTRY_ALIAS_IP", "")),
+		CustomImageBuildTimeout:      time.Duration(timeoutMin) * time.Minute,
+		CustomImageMaxConcurrent:     maxConcurrent,
+		CustomImageMaxLayerBytes:     maxLayerGi * 1024 * 1024 * 1024,
 	}
 }

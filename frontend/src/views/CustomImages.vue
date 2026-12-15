@@ -1,0 +1,260 @@
+<template>
+  <div class="page">
+    <div class="page-header">
+      <div>
+        <h2 class="page-title">自定义镜像</h2>
+        <p class="page-sub">从环境的已就绪快照制作完整独立镜像，保存到本地私有仓库；镜像可被容器模板引用</p>
+      </div>
+      <el-button type="primary" @click="openCreate"><el-icon><Plus /></el-icon>&nbsp;从快照制作镜像</el-button>
+    </div>
+
+    <div class="panel">
+      <el-table :data="images" v-loading="loading">
+        <el-table-column label="状态" width="100">
+          <template #default="{ row }">
+            <el-tag size="small" :type="statusInfo(row.status).type">{{ statusInfo(row.status).label }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="镜像" min-width="240">
+          <template #default="{ row }">
+            <div style="font-weight: 600">{{ row.name }}</div>
+            <div class="mono small muted">{{ row.tag }}</div>
+            <div v-if="row.description" class="small muted desc-cell">{{ row.description }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="来源" min-width="220">
+          <template #default="{ row }">
+            <div>{{ row.source_snapshot_name || '-' }}</div>
+            <div class="small muted">环境：{{ row.source_env_name || '-' }}<span v-if="row.source_template_name"> · 模板：{{ row.source_template_name }}</span></div>
+            <div v-if="row.owner_unit_name" class="small muted">单位：{{ row.owner_unit_name }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="基础镜像 / 产物" min-width="250">
+          <template #default="{ row }">
+            <div class="mono small muted break" :title="row.base_image_ref">基础：{{ shortRef(row.base_image_ref) }}</div>
+            <div v-if="row.manifest_digest" class="mono small break" :title="row.image_ref">产物：{{ shortRef(row.repository + ':' + row.tag) }}</div>
+            <div v-if="row.manifest_digest" class="mono small muted break" :title="row.manifest_digest">digest：{{ row.manifest_digest.slice(0, 19) }}...</div>
+            <div v-if="row.manifest_digest" class="small muted">引用：模板 {{ row.template_refs }} · 环境 {{ row.env_refs }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="大小" width="110">
+          <template #default="{ row }">
+            <span v-if="row.compressed_size">{{ sizeGiB(row.compressed_size) }} GiB</span>
+            <span v-else>-</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="创建信息" width="170">
+          <template #default="{ row }">
+            <div>{{ fmtTime(row.created_at) }}</div>
+            <div class="small muted">{{ row.created_by_name || '-' }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="150" fixed="right">
+          <template #default="{ row }">
+            <el-button v-if="row.status === 'ready'" link type="warning" @click="retire(row)">下架</el-button>
+            <el-button v-if="['ready','retired','failed'].includes(row.status)" link type="danger" @click="remove(row)">删除</el-button>
+            <el-tooltip v-if="row.error" placement="top" effect="light">
+              <template #content><div style="max-width:420px;white-space:pre-wrap">{{ row.error }}</div></template>
+              <el-button link type="danger">失败原因</el-button>
+            </el-tooltip>
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-empty v-if="!loading && !images.length" description="暂无自定义镜像" />
+    </div>
+
+    <el-dialog v-model="dialog" title="从环境快照制作镜像" width="680px" destroy-on-close>
+      <div class="tpl-form">
+        <el-alert type="info" :closable="false" show-icon style="margin-bottom: 14px"
+          title="制作使用快照克隆出的临时 PVC，不会影响运行中的环境；快照创建时环境需处于停止状态。" />
+        <div class="tpl-field tpl-single">
+          <div class="tpl-label">容器模板</div>
+          <el-select v-model="form.template_id" placeholder="选择模板以筛选快照" style="width: 100%" @change="onTemplateChange">
+            <el-option v-for="t in rootPVTemplates" :key="t.id" :label="t.name" :value="t.id" />
+          </el-select>
+        </div>
+        <div class="tpl-field tpl-single">
+          <div class="tpl-label">环境快照</div>
+          <el-select v-model="form.snapshot_id" placeholder="选择已就绪的 RootPV 环境快照" style="width: 100%" filterable :loading="loadingSources">
+            <el-option v-for="s in templateSources" :key="s.snapshot_id" :value="s.snapshot_id"
+              :disabled="!s.buildable" :label="`${s.snapshot_name} · ${s.env_name}${s.buildable ? '' : '（不可用）'}`" />
+          </el-select>
+          <div v-if="!loadingSources && !templateSources.length" class="tpl-hint hint-warn" style="margin-top: 6px">
+            该模板下暂无已就绪的 RootPV 环境快照。请先停止环境并创建快照。
+          </div>
+          <div v-if="selectedSource" class="source-card">
+            <div>来源环境：<b>{{ selectedSource.env_name }}</b>（{{ selectedSource.unit_name || '-' }} / {{ selectedSource.username || '-' }}）</div>
+            <div>快照时间：{{ fmtTime(selectedSource.created_at) }} · 大小：{{ giB(selectedSource.size_bytes) }}</div>
+            <div class="mono small break">基础镜像：{{ selectedSource.image }}</div>
+            <div v-if="!selectedSource.buildable" class="hint-warn">{{ selectedSource.build_block_reason }}</div>
+            <div v-if="selectedSource.active_builds" class="small muted">当前已有 {{ selectedSource.active_builds }} 个镜像任务使用该快照</div>
+          </div>
+        </div>
+        <div class="tpl-field tpl-single">
+          <div class="tpl-label">镜像名称</div>
+          <el-input v-model="form.name" maxlength="100" placeholder="例如 Ubuntu24 CUDA 实验环境" />
+        </div>
+        <div class="tpl-field tpl-single">
+          <div class="tpl-label">镜像 tag</div>
+          <el-input v-model="form.tag" maxlength="64" placeholder="小写字母、数字、点、下划线或连字符" />
+          <div class="tpl-hint">tag 永久唯一，制作失败、下架或删除后都不可再次使用，请勿使用 latest。</div>
+        </div>
+        <div class="tpl-field tpl-single">
+          <div class="tpl-label">描述</div>
+          <el-input v-model="form.description" type="textarea" :rows="2" maxlength="500" show-word-limit />
+        </div>
+        <el-checkbox v-model="form.confirm_publication">
+          我确认镜像将包含完整根文件系统内容，制作成功后可由平台容器模板引用
+        </el-checkbox>
+      </div>
+      <template #footer>
+        <el-button @click="dialog = false">取消</el-button>
+        <el-button type="primary" :loading="creating" @click="create">开始制作</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup>
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import api from '@/api'
+import { onEvent } from '@/ws'
+import { gi, fmtTime } from '@/utils'
+
+const images = ref([])
+const templates = ref([])
+const sources = ref([])
+const loading = ref(false)
+const loadingSources = ref(false)
+const dialog = ref(false)
+const creating = ref(false)
+const form = reactive({ template_id: null, snapshot_id: null, name: '', tag: '', description: '', confirm_publication: false })
+
+const rootPVTemplates = computed(() => templates.value.filter((t) => t.rootpv))
+const templateSources = computed(() => sources.value.filter((s) => s.template_id === form.template_id))
+const selectedSource = computed(() => sources.value.find((s) => s.snapshot_id === form.snapshot_id))
+
+const statusMap = {
+  queued: { type: 'info', label: '排队中' },
+  preparing: { type: 'warning', label: '准备中' },
+  building: { type: 'warning', label: '制作中' },
+  verifying: { type: 'warning', label: '校验中' },
+  ready: { type: 'success', label: '已发布' },
+  failed: { type: 'danger', label: '制作失败' },
+  retired: { type: 'info', label: '已下架' },
+  purged: { type: 'info', label: '已删除' }
+}
+const statusInfo = (s) => statusMap[s] || { type: 'info', label: s || '未知' }
+const shortRef = (v) => {
+  if (!v) return '-'
+  return v.length > 72 ? `${v.slice(0, 42)}...${v.slice(-16)}` : v
+}
+const sizeGiB = (bytes) => (Number(bytes || 0) / 1024 / 1024 / 1024).toFixed(2)
+const giB = (bytes) => {
+  const v = Number(bytes || 0) / 1024 / 1024 / 1024
+  return `${v.toFixed(v >= 10 ? 0 : 1)} GiB`
+}
+
+async function load(silent = false) {
+  if (!silent) loading.value = true
+  try {
+    const list = await api.get('/custom-images')
+    images.value = list.filter((img) => img.status !== 'purged')
+  } finally {
+    if (!silent) loading.value = false
+  }
+}
+
+async function loadTemplates() {
+  templates.value = await api.get('/templates')
+}
+
+async function loadSources() {
+  loadingSources.value = true
+  try {
+    sources.value = await api.get('/custom-images/source-snapshots')
+  } finally {
+    loadingSources.value = false
+  }
+}
+
+async function openCreate() {
+  try {
+    await Promise.all([loadTemplates(), loadSources()])
+  } catch { return }
+  const first = rootPVTemplates.value[0]
+  form.template_id = first?.id ?? null
+  form.snapshot_id = null
+  form.name = ''
+  form.tag = `img-${Date.now().toString(36)}`
+  form.description = ''
+  form.confirm_publication = false
+  dialog.value = true
+}
+
+function onTemplateChange() {
+  form.snapshot_id = null
+}
+
+async function create() {
+  if (!form.template_id) return ElMessage.warning('请选择容器模板')
+  if (!form.snapshot_id) return ElMessage.warning('请选择环境快照')
+  if (!form.name.trim()) return ElMessage.warning('请填写镜像名称')
+  if (!form.tag.trim()) return ElMessage.warning('请填写镜像 tag')
+  if (!form.confirm_publication) return ElMessage.warning('请勾选发布确认')
+  creating.value = true
+  try {
+    await api.post('/custom-images', {
+      snapshot_id: form.snapshot_id,
+      name: form.name.trim(),
+      description: form.description.trim(),
+      tag: form.tag.trim(),
+      confirm_publication: form.confirm_publication
+    })
+    ElMessage.success('镜像制作任务已提交')
+    dialog.value = false
+    await load()
+  } finally {
+    creating.value = false
+  }
+}
+
+async function retire(row) {
+  try {
+    await ElMessageBox.confirm(`确定下架镜像「${row.name}」吗？下架后不能再被新模板选择，已使用该镜像的环境不受影响；tag 仍不可复用。`, '下架镜像', { type: 'warning' })
+    await api.post(`/custom-images/${row.id}/retire`)
+    ElMessage.success('镜像已下架')
+    await load()
+  } catch {}
+}
+
+async function remove(row) {
+  try {
+    await ElMessageBox.confirm(`确定物理删除镜像「${row.name}」吗？只有未被模板或环境引用时才允许删除，删除后 tag 仍永久不可复用。`, '物理删除镜像', { type: 'warning' })
+    await api.delete(`/custom-images/${row.id}`)
+    ElMessage.success('镜像已删除')
+    await load()
+  } catch {}
+}
+
+onMounted(async () => {
+  await load()
+  loadTemplates().catch(() => {})
+})
+const off = onEvent('images', () => load(true).catch(() => {}))
+onBeforeUnmount(() => off())
+</script>
+
+<style scoped>
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.break { word-break: break-all; }
+.desc-cell { white-space: pre-line; line-height: 1.5; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.tpl-form { padding: 2px 4px; }
+.tpl-single { margin-bottom: 14px; }
+.tpl-field { min-width: 0; }
+.tpl-label { font-size: 13px; margin-bottom: 6px; color: var(--el-text-color-primary); }
+.tpl-hint { font-size: 12px; color: var(--el-text-color-secondary); margin-top: 6px; line-height: 1.5; }
+.hint-warn { color: var(--el-color-warning); font-size: 12px; }
+.source-card { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--el-border-color-lighter); border-radius: 6px; background: var(--el-fill-color-lighter); font-size: 13px; line-height: 1.8; }
+</style>

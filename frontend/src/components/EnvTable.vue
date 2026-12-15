@@ -4,7 +4,8 @@
       <el-table-column label="主机名称" min-width="190">
         <template #default="{ row }">
           <div style="font-weight: 600">{{ row.name }}</div>
-          <div class="small muted">{{ row.template_name || row.image }}</div>
+          <div class="small muted">{{ row.template_name || '容器模板' }}</div>
+          <div v-if="row.image_display" class="small muted mono" style="word-break: break-all" :title="row.image">{{ row.image_display }}</div>
         </template>
       </el-table-column>
       <el-table-column label="单位 / 用户" min-width="150">

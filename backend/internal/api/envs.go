@@ -336,6 +336,34 @@ func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusBadRequest, "模板不存在或已停用")
 		return
 	}
+	if tpl.Scope == "unit" && (tpl.UnitID == nil || *tpl.UnitID != membership.UnitID) {
+		writeError(w, http.StatusForbidden, "该模板仅属于其他单位，不能用于当前单位")
+		return
+	}
+	imageRef := tpl.Image
+	imageDisplay := tpl.ImageDisplay
+	if imageDisplay == "" {
+		imageDisplay = tpl.Image
+	}
+	var customImageID *int64
+	if tpl.CustomImageID != nil && *tpl.CustomImageID > 0 {
+		img, imgErr := s.db.GetCustomImage(r.Context(), *tpl.CustomImageID)
+		if imgErr != nil || img.Status != "ready" || img.ManifestDigest == "" {
+			writeError(w, http.StatusBadRequest, "模板绑定的自定义镜像不可用")
+			return
+		}
+		imageRef = img.Repository + "@" + img.ManifestDigest
+		imageDisplay = img.Repository + ":" + img.Tag
+		id := img.ID
+		customImageID = &id
+	} else {
+		pinned, _, resolveErr := s.registry.ResolvePinned(r.Context(), tpl.Image)
+		if resolveErr != nil {
+			writeError(w, http.StatusBadRequest, "解析模板镜像摘要失败: "+resolveErr.Error())
+			return
+		}
+		imageRef = pinned
+	}
 	// 模板关闭的服务，用户不可启用：即使前端跳过、直接调 API 传 true 也强制关闭。
 	if !tpl.Graphical {
 		graphicalOff := false
@@ -593,6 +621,7 @@ func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request,
 		UnitID:             unit.ID,
 		UserID:             u.ID,
 		TemplateID:         tpl.ID,
+		CustomImageID:      customImageID,
 		Namespace:          unit.Namespace,
 		PodName:            podName,
 		PVCName:            podName + "-rootfs",
@@ -604,7 +633,8 @@ func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request,
 		VNCService:         vncService,
 		CoderService:       coderService,
 		JupyterService:     jupyterService,
-		Image:              tpl.Image,
+		Image:              imageRef,
+		ImageDisplay:       imageDisplay,
 		CPUMilli:           cpu,
 		MemMi:              mem,
 		StorageGi:          storage,
@@ -1101,6 +1131,7 @@ func (s *Server) handleStartEnvironment(w http.ResponseWriter, r *http.Request, 
 	if env == nil {
 		return
 	}
+	s.pinLegacyEnvironmentImage(r.Context(), env)
 	if err := s.checkRunningCapacity(r.Context(), env); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -1136,6 +1167,7 @@ func (s *Server) handleRestartEnvironment(w http.ResponseWriter, r *http.Request
 	if env == nil {
 		return
 	}
+	s.pinLegacyEnvironmentImage(r.Context(), env)
 	if err := s.checkRunningCapacity(r.Context(), env); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -1231,6 +1263,13 @@ func (s *Server) checkRunningCapacity(ctx context.Context, env *models.Environme
 func (s *Server) handleDeleteEnvironment(w http.ResponseWriter, r *http.Request, u *models.User) {
 	env := s.getEnvForAction(w, r, u)
 	if env == nil {
+		return
+	}
+	if n, err := s.db.CountActiveBuildsByEnv(r.Context(), env.ID); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	} else if n > 0 {
+		writeError(w, http.StatusConflict, "该环境有快照正在用于制作镜像，请等待制作结束后再删除")
 		return
 	}
 	if err := s.deleteEnvSnapshots(r.Context(), env); err != nil {

@@ -25,6 +25,8 @@ echo "==> building backend"
 cd "$ROOT/backend"
 VERSION="$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || echo dev)"
 CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o "$DIST/research-platform-server" ./cmd/server
+CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w" -o "$DIST/rpimage-export" ./cmd/rpimage-export
+CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w" -o "$DIST/crane" github.com/google/go-containerregistry/cmd/crane
 
 echo "==> preparing backend image context"
 cp -f "$DIST/research-platform-server" "$CTX/research-platform-server"
@@ -33,6 +35,21 @@ cp -a "$ROOT/backend/web" "$CTX/web"
 
 echo "==> building backend image"
 podman build -t research-platform-backend:1.0.0 -f "$ROOT/images/backend/Containerfile" "$CTX"
+
+BUILDER_CTX="$DIST/image-builder-context"
+rm -rf "$BUILDER_CTX" && mkdir -p "$BUILDER_CTX"
+cp -f "$DIST/crane" "$DIST/rpimage-export" "$BUILDER_CTX/"
+echo "==> building image builder"
+podman build -t research-platform-image-builder:dev -f "$ROOT/images/image-builder/Containerfile" "$BUILDER_CTX"
+BUILDER_REGISTRY="${CUSTOM_IMAGE_REGISTRY:-sealos.hub:5000}"
+BUILDER_REMOTE="${BUILDER_REGISTRY}/library/research-platform-image-builder:dev"
+REGISTRY_AUTHFILE="${REGISTRY_AUTHFILE:-/root/.docker/config.json}"
+podman tag research-platform-image-builder:dev "$BUILDER_REMOTE"
+if [ -f "$REGISTRY_AUTHFILE" ]; then
+  podman push --tls-verify=false --authfile "$REGISTRY_AUTHFILE" "$BUILDER_REMOTE"
+else
+  echo "WARN: $REGISTRY_AUTHFILE not found, skip pushing builder image to $BUILDER_REMOTE"
+fi
 
 #echo "==> fetching images"
 #podman pull "$WORKSPACE_IMAGE"

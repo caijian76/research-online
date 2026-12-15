@@ -59,12 +59,16 @@ func main() {
 		log.Fatalf("start kubernetes informers: %v", err)
 	}
 	defer close(informerStop)
+	reconcileCtx, reconcileCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	reconcileUnitNamespaces(reconcileCtx, database, kc)
+	reconcileCancel()
 	am, err := auth.New(cfg.JWTSecret, cfg.SecretKey)
 	if err != nil {
 		log.Fatalf("init auth: %v", err)
 	}
 
 	server := api.New(database, kc, am, cfg, version)
+	server.StartImageWorker(informerStop)
 	// Pod 状态变化（环境启停/重启等）由 informer 捕获后，广播 environments 信号，
 	// 前端据此实时刷新，替代原来的 10 秒轮询。
 	kc.SetPodChangeHandler(func() { server.Broadcast("environments", "env", "overview") })
@@ -88,4 +92,23 @@ func main() {
 	defer shutdownCancel()
 	_ = srv.Shutdown(shutdownCtx)
 	log.Printf("bye")
+}
+
+func reconcileUnitNamespaces(parent context.Context, database *db.DB, kc *kube.Client) {
+	units, err := database.ListUnits(parent)
+	if err != nil {
+		log.Printf("reconcile unit namespaces: list units: %v", err)
+		return
+	}
+	failed := 0
+	for _, u := range units {
+		unitCtx, cancel := context.WithTimeout(parent, 10*time.Second)
+		err := kc.EnsureUnitNamespace(unitCtx, u.Name, u.Slug, u.Namespace, u.CPUMilli, u.MemMi, u.StorageGi)
+		cancel()
+		if err != nil {
+			failed++
+			log.Printf("reconcile unit namespace %s: %v", u.Namespace, err)
+		}
+	}
+	log.Printf("reconciled unit namespaces: %d total, %d failed", len(units), failed)
 }

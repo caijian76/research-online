@@ -15,6 +15,8 @@ const routes = [
       { path: 'units', name: 'units', component: () => import('@/views/Units.vue'), meta: { admin: true } },
       { path: 'users', name: 'users', component: () => import('@/views/Users.vue'), meta: { admin: true } },
       { path: 'templates', name: 'templates', component: () => import('@/views/Templates.vue'), meta: { admin: true } },
+      { path: 'unit-templates', name: 'unit-templates', component: () => import('@/views/UnitTemplates.vue'), meta: { unitAdmin: true } },
+      { path: 'images', name: 'images', component: () => import('@/views/CustomImages.vue'), meta: { imageManager: true } },
       { path: 'settings', name: 'settings', component: () => import('@/views/Settings.vue'), meta: { admin: true } },
       { path: 'audit-logs', name: 'audit-logs', component: () => import('@/views/AuditLogs.vue'), meta: { admin: true } },
       { path: 'password', name: 'password', component: () => import('@/views/Password.vue') }
@@ -38,7 +40,12 @@ router.beforeEach(async (to) => {
       return { path: '/login' }
     }
   }
+  if (auth.user && !auth.membershipsLoaded) {
+    try { await auth.fetchMe() } catch {}
+  }
   if (to.meta.admin && !auth.isAdmin) return { path: '/' }
+  if (to.meta.imageManager && !(auth.isAdmin || auth.unitAdminUnits.length)) return { path: '/' }
+  if (to.meta.unitAdmin && !auth.unitAdminUnits.length) return { path: '/' }
   return true
 })
 

@@ -79,6 +79,7 @@ type Template struct {
 	Name           string            `json:"name"`
 	Description    string            `json:"description"`
 	Image          string            `json:"image"`
+	ImageDisplay   string            `json:"image_display"`
 	RootPV         bool              `json:"rootpv"`
 	Ephemeral      bool              `json:"ephemeral"`
 	CPUMilli       int64             `json:"cpu_milli"`
@@ -93,7 +94,19 @@ type Template struct {
 	JupyterEnabled bool              `json:"jupyter_enabled"`
 	Enabled        bool              `json:"enabled"`
 	Services       []TemplateService `json:"services"`
-	CreatedAt      time.Time         `json:"created_at"`
+
+	CustomImageID     *int64 `json:"custom_image_id,omitempty"`
+	CustomImageName   string `json:"custom_image_name,omitempty"`
+	CustomImageTag    string `json:"custom_image_tag,omitempty"`
+	CustomImageStatus string `json:"custom_image_status,omitempty"`
+
+	Scope         string `json:"scope"`
+	UnitID        *int64 `json:"unit_id,omitempty"`
+	UnitName      string `json:"unit_name,omitempty"`
+	CreatedBy     int64  `json:"created_by,omitempty"`
+	CreatedByName string `json:"created_by_name,omitempty"`
+
+	CreatedAt time.Time `json:"created_at"`
 }
 
 type EnvService struct {
@@ -110,6 +123,7 @@ type Environment struct {
 	UnitID             int64         `json:"unit_id"`
 	UserID             int64         `json:"user_id"`
 	TemplateID         int64         `json:"template_id"`
+	CustomImageID      *int64        `json:"custom_image_id,omitempty"`
 	Namespace          string        `json:"namespace"`
 	PodName            string        `json:"pod_name"`
 	PVCName            string        `json:"pvc_name"`
@@ -122,6 +136,7 @@ type Environment struct {
 	CoderService       string        `json:"coder_service"`
 	JupyterService     string        `json:"jupyter_service"`
 	Image              string        `json:"image"`
+	ImageDisplay       string        `json:"image_display"`
 	CPUMilli           int64         `json:"cpu_milli"`
 	MemMi              int64         `json:"mem_mi"`
 	StorageGi          int64         `json:"storage_gi"`
@@ -297,4 +312,73 @@ type Overview struct {
 	RunningEnvCount    int            `json:"running_env_count"`
 	StorageClass       string         `json:"storage_class"`
 	SharedStorageClass string         `json:"shared_storage_class"`
+}
+
+type CustomImage struct {
+	ID                 int64      `json:"id"`
+	Name               string     `json:"name"`
+	Description        string     `json:"description"`
+	Repository         string     `json:"repository"`
+	Tag                string     `json:"tag"`
+	ImageRef           string     `json:"image_ref"`
+	Status             string     `json:"status"`
+	BaseImageRef       string     `json:"base_image_ref"`
+	BaseImageDigest    string     `json:"base_image_digest"`
+	Architecture       string     `json:"architecture"`
+	ManifestDigest     string     `json:"manifest_digest"`
+	ConfigDigest       string     `json:"config_digest"`
+	LayerDigest        string     `json:"layer_digest"`
+	CompressedSize     int64      `json:"compressed_size"`
+	UncompressedSize   int64      `json:"uncompressed_size"`
+	SourceSnapshotID   int64      `json:"source_snapshot_id"`
+	SourceSnapshotName string     `json:"source_snapshot_name"`
+	SourceEnvID        int64      `json:"source_env_id"`
+	SourceEnvName      string     `json:"source_env_name"`
+	SourceEnvNamespace string     `json:"source_env_namespace"`
+	SourceEnvPodName   string     `json:"source_env_pod_name"`
+	SourceTemplateID   int64      `json:"source_template_id"`
+	SourceTemplateName string     `json:"source_template_name"`
+	OwnerUnitID        *int64     `json:"owner_unit_id,omitempty"`
+	OwnerUnitName      string     `json:"owner_unit_name,omitempty"`
+	CreatedBy          int64      `json:"created_by"`
+	CreatedByName      string     `json:"created_by_name"`
+	CreatedAt          time.Time  `json:"created_at"`
+	StartedAt          *time.Time `json:"started_at,omitempty"`
+	FinishedAt         *time.Time `json:"finished_at,omitempty"`
+	BuildJobNamespace  string     `json:"build_job_namespace"`
+	BuildJobName       string     `json:"build_job_name"`
+	BuildPVCName       string     `json:"build_pvc_name"`
+	Error              string     `json:"error"`
+	RetiredAt          *time.Time `json:"retired_at,omitempty"`
+	RetiredByName      string     `json:"retired_by_name,omitempty"`
+	PurgedAt           *time.Time `json:"purged_at,omitempty"`
+	PurgedByName       string     `json:"purged_by_name,omitempty"`
+	TemplateRefs       int        `json:"template_refs"`
+	EnvRefs            int        `json:"env_refs"`
+}
+
+type SourceSnapshot struct {
+	SnapshotID       int64     `json:"snapshot_id"`
+	SnapshotName     string    `json:"snapshot_name"`
+	Description      string    `json:"description"`
+	K8sName          string    `json:"k8s_name"`
+	Status           string    `json:"status"`
+	SizeBytes        int64     `json:"size_bytes"`
+	CreatedAt        time.Time `json:"created_at"`
+	EnvID            int64     `json:"env_id"`
+	EnvName          string    `json:"env_name"`
+	PodName          string    `json:"pod_name"`
+	PVCName          string    `json:"pvc_name"`
+	Namespace        string    `json:"namespace"`
+	UnitID           int64     `json:"unit_id"`
+	UnitName         string    `json:"unit_name"`
+	UserID           int64     `json:"user_id"`
+	Username         string    `json:"username"`
+	TemplateID       int64     `json:"template_id"`
+	TemplateName     string    `json:"template_name"`
+	Image            string    `json:"image"`
+	RootPV           bool      `json:"rootpv"`
+	Buildable        bool      `json:"buildable"`
+	BuildBlockReason string    `json:"build_block_reason,omitempty"`
+	ActiveBuilds     int       `json:"active_builds"`
 }

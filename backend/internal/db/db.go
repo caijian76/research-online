@@ -214,6 +214,59 @@ CREATE TABLE IF NOT EXISTS snapshots (
 );
 CREATE INDEX IF NOT EXISTS idx_snapshot_env ON snapshots(env_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_snapshot_env_name ON snapshots(env_id, lower(name));
+CREATE TABLE IF NOT EXISTS custom_images (
+	id BIGSERIAL PRIMARY KEY,
+	name TEXT NOT NULL,
+	description TEXT NOT NULL DEFAULT '',
+	repository TEXT NOT NULL,
+	tag TEXT NOT NULL,
+	status TEXT NOT NULL DEFAULT 'queued',
+	base_image_ref TEXT NOT NULL DEFAULT '',
+	base_image_digest TEXT NOT NULL DEFAULT '',
+	architecture TEXT NOT NULL DEFAULT '',
+	manifest_digest TEXT NOT NULL DEFAULT '',
+	config_digest TEXT NOT NULL DEFAULT '',
+	layer_digest TEXT NOT NULL DEFAULT '',
+	compressed_size BIGINT NOT NULL DEFAULT 0,
+	uncompressed_size BIGINT NOT NULL DEFAULT 0,
+	source_snapshot_id BIGINT NOT NULL DEFAULT 0,
+	source_snapshot_name TEXT NOT NULL DEFAULT '',
+	source_env_id BIGINT NOT NULL DEFAULT 0,
+	source_env_name TEXT NOT NULL DEFAULT '',
+	source_env_namespace TEXT NOT NULL DEFAULT '',
+	source_env_pod_name TEXT NOT NULL DEFAULT '',
+	source_template_id BIGINT NOT NULL DEFAULT 0,
+	source_template_name TEXT NOT NULL DEFAULT '',
+	owner_unit_id BIGINT,
+	created_by BIGINT NOT NULL DEFAULT 0,
+	created_by_name TEXT NOT NULL DEFAULT '',
+	build_job_namespace TEXT NOT NULL DEFAULT '',
+	build_job_name TEXT NOT NULL DEFAULT '',
+	build_pvc_name TEXT NOT NULL DEFAULT '',
+	error TEXT NOT NULL DEFAULT '',
+	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+	updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+	started_at TIMESTAMPTZ,
+	finished_at TIMESTAMPTZ,
+	retired_at TIMESTAMPTZ,
+	retired_by BIGINT NOT NULL DEFAULT 0,
+	retired_by_name TEXT NOT NULL DEFAULT '',
+	purged_at TIMESTAMPTZ,
+	purged_by BIGINT NOT NULL DEFAULT 0,
+	purged_by_name TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_custom_image_owner_unit ON custom_images(owner_unit_id);
+CREATE INDEX IF NOT EXISTS idx_custom_image_status ON custom_images(status);
+CREATE INDEX IF NOT EXISTS idx_custom_image_source_snapshot ON custom_images(source_snapshot_id);
+CREATE TABLE IF NOT EXISTS image_tags (
+	repository TEXT NOT NULL,
+	tag TEXT NOT NULL,
+	custom_image_id BIGINT NOT NULL REFERENCES custom_images(id),
+	state TEXT NOT NULL DEFAULT 'reserved',
+	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+	PRIMARY KEY (repository, tag)
+);
+CREATE INDEX IF NOT EXISTS idx_image_tag_custom_image ON image_tags(custom_image_id);
 CREATE TABLE IF NOT EXISTS settings (
 	id INT PRIMARY KEY DEFAULT 1,
 	cpu_milli BIGINT NOT NULL DEFAULT 0,
@@ -265,7 +318,7 @@ func (d *DB) Migrate(ctx context.Context) error {
 		`ALTER TABLE environments ADD COLUMN IF NOT EXISTS template_coder_enabled BOOLEAN`,
 		`ALTER TABLE environments ADD COLUMN IF NOT EXISTS template_jupyter_enabled BOOLEAN`,
 		`UPDATE environments e SET template_graphical=t.graphical, template_coder_enabled=t.coder_enabled, template_jupyter_enabled=t.jupyter_enabled FROM templates t WHERE e.template_id=t.id AND (e.template_graphical IS NULL OR e.template_coder_enabled IS NULL OR e.template_jupyter_enabled IS NULL)`,
-		`INSERT INTO template_categories (code,name,sort) VALUES ('os','操作系统',10),('database','数据库',20) ON CONFLICT (code) DO NOTHING`,
+		`INSERT INTO template_categories (code,name,sort) VALUES ('os','操作系统',10),('dev','开发环境',15),('database','数据库',20) ON CONFLICT (code) DO UPDATE SET name=EXCLUDED.name, sort=EXCLUDED.sort`,
 		`ALTER TABLE templates ADD COLUMN IF NOT EXISTS category_id BIGINT`,
 		`UPDATE templates SET category_id=(SELECT id FROM template_categories WHERE code='os') WHERE category_id IS NULL`,
 		`ALTER TABLE templates ALTER COLUMN category_id SET NOT NULL`,
@@ -275,6 +328,25 @@ func (d *DB) Migrate(ctx context.Context) error {
 		`ALTER TABLE environments ADD COLUMN IF NOT EXISTS shared_pvc_name TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE environments ADD COLUMN IF NOT EXISTS shared_mount_path TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE environments ADD COLUMN IF NOT EXISTS shared_read_only BOOLEAN NOT NULL DEFAULT TRUE`,
+		`ALTER TABLE templates ADD COLUMN IF NOT EXISTS custom_image_id BIGINT`,
+		`ALTER TABLE environments ADD COLUMN IF NOT EXISTS custom_image_id BIGINT`,
+		`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='templates_custom_image_id_fkey') THEN ALTER TABLE templates ADD CONSTRAINT templates_custom_image_id_fkey FOREIGN KEY (custom_image_id) REFERENCES custom_images(id) ON DELETE RESTRICT; END IF; END $$`,
+		`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='environments_custom_image_id_fkey') THEN ALTER TABLE environments ADD CONSTRAINT environments_custom_image_id_fkey FOREIGN KEY (custom_image_id) REFERENCES custom_images(id) ON DELETE RESTRICT; END IF; END $$`,
+		`ALTER TABLE templates ADD COLUMN IF NOT EXISTS image_display TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE environments ADD COLUMN IF NOT EXISTS image_display TEXT NOT NULL DEFAULT ''`,
+		`UPDATE templates t SET image_display = ci.repository || ':' || ci.tag FROM custom_images ci WHERE t.custom_image_id = ci.id AND t.image_display = ''`,
+		`UPDATE templates SET image_display = image WHERE image_display = ''`,
+		`UPDATE environments e SET image_display = ci.repository || ':' || ci.tag FROM custom_images ci WHERE e.custom_image_id = ci.id AND e.image_display = ''`,
+		`UPDATE environments SET image_display = image WHERE image_display = ''`,
+		`ALTER TABLE templates ADD COLUMN IF NOT EXISTS scope TEXT NOT NULL DEFAULT 'platform'`,
+		`ALTER TABLE templates ADD COLUMN IF NOT EXISTS unit_id BIGINT`,
+		`ALTER TABLE templates ADD COLUMN IF NOT EXISTS created_by BIGINT NOT NULL DEFAULT 0`,
+		`ALTER TABLE templates ADD COLUMN IF NOT EXISTS created_by_name TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE templates DROP CONSTRAINT IF EXISTS templates_name_key`,
+		`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='templates_scope_unit_check') THEN ALTER TABLE templates ADD CONSTRAINT templates_scope_unit_check CHECK ((scope='platform' AND unit_id IS NULL) OR (scope='unit' AND unit_id IS NOT NULL)); END IF; END $$`,
+		`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='templates_unit_id_fkey') THEN ALTER TABLE templates ADD CONSTRAINT templates_unit_id_fkey FOREIGN KEY (unit_id) REFERENCES units(id) ON DELETE RESTRICT; END IF; END $$`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_templates_platform_name ON templates (lower(name)) WHERE scope='platform'`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_templates_unit_name ON templates (unit_id, lower(name)) WHERE scope='unit'`,
 	}
 	for _, q := range migrations {
 		if _, err := d.pool.Exec(ctx, q); err != nil {
@@ -710,12 +782,12 @@ func (d *DB) ListUserMemberships(ctx context.Context, userID int64) ([]models.Me
 
 // ---------- templates ----------
 
-const tplCols = `t.id,t.category_id,c.code AS category_code,c.name AS category_name,t.name,t.description,t.image,t.rootpv,t.ephemeral,t.cpu_milli,t.mem_mi,t.storage_gi,t.ssh_port,t.vnc_port,t.coder_port,t.jupyter_port,t.graphical,t.coder_enabled,t.jupyter_enabled,t.enabled,t.created_at`
-const tplFrom = ` FROM templates t JOIN template_categories c ON c.id=t.category_id`
+const tplCols = `t.id,t.category_id,c.code AS category_code,c.name AS category_name,t.name,t.description,t.image,t.image_display,t.rootpv,t.ephemeral,t.cpu_milli,t.mem_mi,t.storage_gi,t.ssh_port,t.vnc_port,t.coder_port,t.jupyter_port,t.graphical,t.coder_enabled,t.jupyter_enabled,t.enabled,t.created_at,t.custom_image_id,COALESCE(ci.name,''),COALESCE(ci.tag,''),COALESCE(ci.status,''),t.scope,t.unit_id,COALESCE(u.name,''),t.created_by_name`
+const tplFrom = ` FROM templates t JOIN template_categories c ON c.id=t.category_id LEFT JOIN custom_images ci ON ci.id=t.custom_image_id LEFT JOIN units u ON u.id=t.unit_id`
 
 func scanTemplate(row pgx.Row) (*models.Template, error) {
 	var t models.Template
-	err := row.Scan(&t.ID, &t.CategoryID, &t.CategoryCode, &t.CategoryName, &t.Name, &t.Description, &t.Image, &t.RootPV, &t.Ephemeral, &t.CPUMilli, &t.MemMi, &t.StorageGi, &t.SSHPort, &t.VNCPort, &t.CoderPort, &t.JupyterPort, &t.Graphical, &t.CoderEnabled, &t.JupyterEnabled, &t.Enabled, &t.CreatedAt)
+	err := row.Scan(&t.ID, &t.CategoryID, &t.CategoryCode, &t.CategoryName, &t.Name, &t.Description, &t.Image, &t.ImageDisplay, &t.RootPV, &t.Ephemeral, &t.CPUMilli, &t.MemMi, &t.StorageGi, &t.SSHPort, &t.VNCPort, &t.CoderPort, &t.JupyterPort, &t.Graphical, &t.CoderEnabled, &t.JupyterEnabled, &t.Enabled, &t.CreatedAt, &t.CustomImageID, &t.CustomImageName, &t.CustomImageTag, &t.CustomImageStatus, &t.Scope, &t.UnitID, &t.UnitName, &t.CreatedByName)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -725,20 +797,20 @@ func scanTemplate(row pgx.Row) (*models.Template, error) {
 	return &t, nil
 }
 
-func (d *DB) ListTemplates(ctx context.Context, includeDisabled bool) ([]models.Template, error) {
+func (d *DB) listTemplatesWhere(ctx context.Context, where string, args ...any) ([]models.Template, error) {
 	q := `SELECT ` + tplCols + tplFrom
-	if !includeDisabled {
-		q += ` WHERE t.enabled=TRUE`
+	if where != "" {
+		q += ` WHERE ` + where
 	}
 	q += ` ORDER BY c.sort, t.id`
-	rows, err := d.pool.Query(ctx, q)
+	rows, err := d.pool.Query(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
 	out := []models.Template{}
 	for rows.Next() {
 		var t models.Template
-		if err := rows.Scan(&t.ID, &t.CategoryID, &t.CategoryCode, &t.CategoryName, &t.Name, &t.Description, &t.Image, &t.RootPV, &t.Ephemeral, &t.CPUMilli, &t.MemMi, &t.StorageGi, &t.SSHPort, &t.VNCPort, &t.CoderPort, &t.JupyterPort, &t.Graphical, &t.CoderEnabled, &t.JupyterEnabled, &t.Enabled, &t.CreatedAt); err != nil {
+		if err := rows.Scan(&t.ID, &t.CategoryID, &t.CategoryCode, &t.CategoryName, &t.Name, &t.Description, &t.Image, &t.ImageDisplay, &t.RootPV, &t.Ephemeral, &t.CPUMilli, &t.MemMi, &t.StorageGi, &t.SSHPort, &t.VNCPort, &t.CoderPort, &t.JupyterPort, &t.Graphical, &t.CoderEnabled, &t.JupyterEnabled, &t.Enabled, &t.CreatedAt, &t.CustomImageID, &t.CustomImageName, &t.CustomImageTag, &t.CustomImageStatus, &t.Scope, &t.UnitID, &t.UnitName, &t.CreatedByName); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -756,12 +828,12 @@ func (d *DB) ListTemplates(ctx context.Context, includeDisabled bool) ([]models.
 		byTpl := map[int64][]models.TemplateService{}
 		for svcRows.Next() {
 			var tplID int64
-			var s models.TemplateService
-			if err := svcRows.Scan(&tplID, &s.ID, &s.Name, &s.Port, &s.Description); err != nil {
+			var svc models.TemplateService
+			if err := svcRows.Scan(&tplID, &svc.ID, &svc.Name, &svc.Port, &svc.Description); err != nil {
 				svcRows.Close()
 				return nil, err
 			}
-			byTpl[tplID] = append(byTpl[tplID], s)
+			byTpl[tplID] = append(byTpl[tplID], svc)
 		}
 		svcRows.Close()
 		if err := svcRows.Err(); err != nil {
@@ -772,6 +844,32 @@ func (d *DB) ListTemplates(ctx context.Context, includeDisabled bool) ([]models.
 		}
 	}
 	return out, nil
+}
+
+func (d *DB) ListPlatformTemplates(ctx context.Context, includeDisabled bool) ([]models.Template, error) {
+	where := "t.scope='platform'"
+	if !includeDisabled {
+		where += " AND t.enabled=TRUE"
+	}
+	return d.listTemplatesWhere(ctx, where)
+}
+
+func (d *DB) ListUnitTemplates(ctx context.Context, unitID int64, includeDisabled bool) ([]models.Template, error) {
+	where := "t.scope='unit' AND t.unit_id=$1"
+	if !includeDisabled {
+		where += " AND t.enabled=TRUE"
+	}
+	return d.listTemplatesWhere(ctx, where, unitID)
+}
+
+func (d *DB) ListTemplatesForUser(ctx context.Context, platformAdmin bool, unitIDs []int64) ([]models.Template, error) {
+	if platformAdmin {
+		return d.listTemplatesWhere(ctx, "t.enabled=TRUE")
+	}
+	if len(unitIDs) == 0 {
+		return d.listTemplatesWhere(ctx, "t.enabled=TRUE AND t.scope='platform'")
+	}
+	return d.listTemplatesWhere(ctx, "t.enabled=TRUE AND (t.scope='platform' OR (t.scope='unit' AND t.unit_id = ANY($1)))", unitIDs)
 }
 
 func (d *DB) listTemplateServices(ctx context.Context, templateID int64) ([]models.TemplateService, error) {
@@ -839,15 +937,18 @@ func (d *DB) TemplateCategoryExists(ctx context.Context, id int64) (bool, error)
 }
 
 func (d *DB) CreateTemplate(ctx context.Context, t models.Template) (*models.Template, error) {
+	if t.Scope == "" {
+		t.Scope = "platform"
+	}
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
 	var id int64
-	err = tx.QueryRow(ctx, `INSERT INTO templates (category_id,name,description,image,rootpv,ephemeral,cpu_milli,mem_mi,storage_gi,ssh_port,vnc_port,coder_port,jupyter_port,graphical,coder_enabled,jupyter_enabled,enabled)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
-		t.CategoryID, t.Name, t.Description, t.Image, t.RootPV, t.Ephemeral, t.CPUMilli, t.MemMi, t.StorageGi, t.SSHPort, t.VNCPort, t.CoderPort, t.JupyterPort, t.Graphical, t.CoderEnabled, t.JupyterEnabled, t.Enabled).Scan(&id)
+	err = tx.QueryRow(ctx, `INSERT INTO templates (category_id,name,description,image,image_display,rootpv,ephemeral,cpu_milli,mem_mi,storage_gi,ssh_port,vnc_port,coder_port,jupyter_port,graphical,coder_enabled,jupyter_enabled,enabled,custom_image_id,scope,unit_id,created_by,created_by_name)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23) RETURNING id`,
+		t.CategoryID, t.Name, t.Description, t.Image, t.ImageDisplay, t.RootPV, t.Ephemeral, t.CPUMilli, t.MemMi, t.StorageGi, t.SSHPort, t.VNCPort, t.CoderPort, t.JupyterPort, t.Graphical, t.CoderEnabled, t.JupyterEnabled, t.Enabled, t.CustomImageID, t.Scope, t.UnitID, t.CreatedBy, t.CreatedByName).Scan(&id)
 	if err != nil {
 		return nil, err
 	}
@@ -866,8 +967,8 @@ func (d *DB) UpdateTemplate(ctx context.Context, t models.Template) error {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `UPDATE templates SET category_id=$2,name=$3,description=$4,image=$5,rootpv=$6,ephemeral=$7,cpu_milli=$8,mem_mi=$9,storage_gi=$10,ssh_port=$11,vnc_port=$12,coder_port=$13,jupyter_port=$14,graphical=$15,coder_enabled=$16,jupyter_enabled=$17,enabled=$18 WHERE id=$1`,
-		t.ID, t.CategoryID, t.Name, t.Description, t.Image, t.RootPV, t.Ephemeral, t.CPUMilli, t.MemMi, t.StorageGi, t.SSHPort, t.VNCPort, t.CoderPort, t.JupyterPort, t.Graphical, t.CoderEnabled, t.JupyterEnabled, t.Enabled); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE templates SET category_id=$2,name=$3,description=$4,image=$5,image_display=$6,rootpv=$7,ephemeral=$8,cpu_milli=$9,mem_mi=$10,storage_gi=$11,ssh_port=$12,vnc_port=$13,coder_port=$14,jupyter_port=$15,graphical=$16,coder_enabled=$17,jupyter_enabled=$18,enabled=$19,custom_image_id=$20 WHERE id=$1`,
+		t.ID, t.CategoryID, t.Name, t.Description, t.Image, t.ImageDisplay, t.RootPV, t.Ephemeral, t.CPUMilli, t.MemMi, t.StorageGi, t.SSHPort, t.VNCPort, t.CoderPort, t.JupyterPort, t.Graphical, t.CoderEnabled, t.JupyterEnabled, t.Enabled, t.CustomImageID); err != nil {
 		return err
 	}
 	if err := setTemplateServicesTx(ctx, tx, t.ID, t.Services); err != nil {
@@ -883,14 +984,14 @@ func (d *DB) DeleteTemplate(ctx context.Context, id int64) error {
 
 // ---------- environments ----------
 
-const envCols = `id,name,unit_id,user_id,template_id,namespace,pod_name,pvc_name,ssh_service,vnc_service,coder_service,jupyter_service,image,
+const envCols = `id,name,unit_id,user_id,template_id,namespace,pod_name,pvc_name,ssh_service,vnc_service,coder_service,jupyter_service,image,image_display,custom_image_id,
 	cpu_milli,mem_mi,storage_gi,rootpv,graphical,coder_enabled,jupyter_enabled,shm_enabled,shm_mi,ssh_port,vnc_port,coder_port,jupyter_port,node_port_ssh,node_port_vnc,node_port_coder,node_port_jupyter,ssh_user,
 	ssh_password_enc,vnc_password_enc,coder_password_enc,jupyter_password_enc,desired_state,status,status_message,created_at,updated_at,template_graphical,template_coder_enabled,template_jupyter_enabled,
 	shared_storage_id,shared_pvc_name,shared_mount_path,shared_read_only`
 
 func scanEnv(row pgx.Row) (*models.Environment, error) {
 	var e models.Environment
-	err := row.Scan(&e.ID, &e.Name, &e.UnitID, &e.UserID, &e.TemplateID, &e.Namespace, &e.PodName, &e.PVCName, &e.SSHService, &e.VNCService, &e.CoderService, &e.JupyterService, &e.Image,
+	err := row.Scan(&e.ID, &e.Name, &e.UnitID, &e.UserID, &e.TemplateID, &e.Namespace, &e.PodName, &e.PVCName, &e.SSHService, &e.VNCService, &e.CoderService, &e.JupyterService, &e.Image, &e.ImageDisplay, &e.CustomImageID,
 		&e.CPUMilli, &e.MemMi, &e.StorageGi, &e.RootPV, &e.Graphical, &e.CoderEnabled, &e.JupyterEnabled, &e.ShmEnabled, &e.ShmMi, &e.SSHPort, &e.VNCPort, &e.CoderPort, &e.JupyterPort, &e.NodePortSSH, &e.NodePortVNC, &e.NodePortCoder, &e.NodePortJupyter, &e.SSHUser,
 		&e.SSHPasswordEnc, &e.VNCPasswordEnc, &e.CoderPasswordEnc, &e.JupyterPasswordEnc, &e.DesiredState, &e.Status, &e.StatusMessage, &e.CreatedAt, &e.UpdatedAt,
 		&e.TemplateGraphical, &e.TemplateCoder, &e.TemplateJupyter,
@@ -911,12 +1012,12 @@ func (d *DB) CreateEnvironment(ctx context.Context, e *models.Environment) (*mod
 	}
 	defer tx.Rollback(ctx)
 	env, err := scanEnv(tx.QueryRow(ctx, `INSERT INTO environments
-		(name,unit_id,user_id,template_id,namespace,pod_name,pvc_name,ssh_service,vnc_service,coder_service,jupyter_service,image,
+		(name,unit_id,user_id,template_id,namespace,pod_name,pvc_name,ssh_service,vnc_service,coder_service,jupyter_service,image,image_display,custom_image_id,
 		cpu_milli,mem_mi,storage_gi,rootpv,graphical,coder_enabled,jupyter_enabled,shm_enabled,shm_mi,ssh_port,vnc_port,coder_port,jupyter_port,ssh_user,ssh_password_enc,vnc_password_enc,coder_password_enc,jupyter_password_enc,desired_state,status,status_message,template_graphical,template_coder_enabled,template_jupyter_enabled,
 		shared_storage_id,shared_pvc_name,shared_mount_path,shared_read_only)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42)
 		RETURNING `+envCols,
-		e.Name, e.UnitID, e.UserID, e.TemplateID, e.Namespace, e.PodName, e.PVCName, e.SSHService, e.VNCService, e.CoderService, e.JupyterService, e.Image,
+		e.Name, e.UnitID, e.UserID, e.TemplateID, e.Namespace, e.PodName, e.PVCName, e.SSHService, e.VNCService, e.CoderService, e.JupyterService, e.Image, e.ImageDisplay, e.CustomImageID,
 		e.CPUMilli, e.MemMi, e.StorageGi, e.RootPV, e.Graphical, e.CoderEnabled, e.JupyterEnabled, e.ShmEnabled, e.ShmMi, e.SSHPort, e.VNCPort, e.CoderPort, e.JupyterPort,
 		e.SSHUser, e.SSHPasswordEnc, e.VNCPasswordEnc, e.CoderPasswordEnc, e.JupyterPasswordEnc, e.DesiredState, e.Status, e.StatusMessage,
 		e.TemplateGraphical, e.TemplateCoder, e.TemplateJupyter,
@@ -1597,4 +1698,19 @@ func (d *DB) DeleteAuditLogsBefore(ctx context.Context, cutoff time.Time) (int64
 		return 0, err
 	}
 	return tag.RowsAffected(), nil
+}
+
+// PinEnvironmentImage 将历史环境记录中的可变镜像 tag 固定为 digest。
+func (d *DB) PinEnvironmentImage(ctx context.Context, id int64, oldImage, pinned string) (bool, error) {
+	tag, err := d.pool.Exec(ctx, `UPDATE environments SET image=$3,updated_at=now() WHERE id=$1 AND image=$2`, id, oldImage, pinned)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+func (d *DB) CountUnitTemplates(ctx context.Context, unitID int64) (int, error) {
+	var n int
+	err := d.pool.QueryRow(ctx, `SELECT count(*) FROM templates WHERE scope='unit' AND unit_id=$1`, unitID).Scan(&n)
+	return n, err
 }

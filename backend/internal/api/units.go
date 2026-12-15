@@ -214,6 +214,15 @@ func (s *Server) handleDeleteUnit(w http.ResponseWriter, r *http.Request, u *mod
 		writeError(w, http.StatusConflict, "该单位下仍有共享存储，请先删除全部共享存储再删除单位")
 		return
 	}
+	templateCount, err := s.db.CountUnitTemplates(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if templateCount > 0 {
+		writeError(w, http.StatusConflict, "该单位下仍有本单位模板，请先删除全部本单位模板再删除单位")
+		return
+	}
 	if err := s.kube.DeleteUnitNamespace(r.Context(), unit.Namespace); err != nil {
 		writeError(w, http.StatusInternalServerError, "删除单位命名空间失败: "+err.Error())
 		return

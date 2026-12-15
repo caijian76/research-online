@@ -38,6 +38,8 @@
               <el-option v-for="t in filteredTemplates" :key="t.id" :label="t.name" :value="t.id">
                 <span>{{ t.name }}</span>
                 <span style="float: right">
+                  <el-tag v-if="t.scope === 'unit'" size="small" type="warning" style="margin-left: 4px">本单位</el-tag>
+                  <el-tag v-else size="small" type="info" style="margin-left: 4px">平台</el-tag>
                   <el-tag v-if="t.rootpv" size="small" type="success" style="margin-left: 4px">持久化</el-tag>
                   <el-tag v-if="t.ephemeral" size="small" type="info" style="margin-left: 4px">临时</el-tag>
                 </span>
@@ -53,6 +55,7 @@
                 </el-tooltip>
                 <span v-else>暂无描述</span>
               </div>
+              <div class="mono" style="margin-top: 4px; word-break: break-all">镜像：{{ selectedTemplate.image_display || selectedTemplate.image }}</div>
             </div>
           </div>
           <div class="tpl-field tpl-single">

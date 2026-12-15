@@ -12,7 +12,7 @@ NODE_IP="$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type==
 if [ -n "$NODE_IP" ]; then
   echo "==> public host: $NODE_IP"
   kubectl -n research-system patch configmap research-platform-config --type merge \
-    -p "{\"data\":{\"PUBLIC_HOST\":\"$NODE_IP\"}}"
+    -p "{\"data\":{\"PUBLIC_HOST\":\"$NODE_IP\",\"CUSTOM_IMAGE_REGISTRY_ALIAS_IP\":\"$NODE_IP\"}}"
 fi
 
 kubectl apply -f "$ROOT/deploy/03-backend.yaml"

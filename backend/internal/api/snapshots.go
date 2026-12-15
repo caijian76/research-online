@@ -217,6 +217,13 @@ func (s *Server) handleDeleteSnapshot(w http.ResponseWriter, r *http.Request, u 
 		writeError(w, http.StatusNotFound, "快照不存在")
 		return
 	}
+	if n, err := s.db.CountActiveBuildsBySnapshot(r.Context(), snap.ID); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	} else if n > 0 {
+		writeError(w, http.StatusConflict, "该快照正在用于制作镜像，请等待制作结束后再删除")
+		return
+	}
 	if err := s.kube.DeleteVolumeSnapshot(r.Context(), env.Namespace, snap.K8sName); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

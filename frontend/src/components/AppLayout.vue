@@ -25,6 +25,12 @@
           <el-menu-item v-for="m in auth.unitAdminUnits" :key="m.unit_id" :index="`/unit/${m.unit_id}`">
             <el-icon><OfficeBuilding /></el-icon><span>{{ m.unit_name }}</span>
           </el-menu-item>
+          <el-menu-item v-if="!auth.isAdmin" index="/unit-templates">
+            <el-icon><Collection /></el-icon><span>本单位模板</span>
+          </el-menu-item>
+          <el-menu-item v-if="!auth.isAdmin" index="/images">
+            <el-icon><Box /></el-icon><span>自定义镜像</span>
+          </el-menu-item>
         </template>
 
         <template v-if="auth.isAdmin">
@@ -40,6 +46,9 @@
           </el-menu-item>
           <el-menu-item index="/templates">
             <el-icon><Box /></el-icon><span>容器模板</span>
+          </el-menu-item>
+          <el-menu-item index="/images">
+            <el-icon><Collection /></el-icon><span>自定义镜像</span>
           </el-menu-item>
           <el-menu-item index="/settings">
             <el-icon><Setting /></el-icon><span>平台设置</span>
@@ -111,6 +120,8 @@ const titles = {
   units: '二级单位管理',
   users: '用户管理',
   templates: '容器模板',
+  'unit-templates': '本单位模板',
+  images: '自定义镜像',
   settings: '平台设置',
   'audit-logs': '审计日志',
   password: '修改密码'

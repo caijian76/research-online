@@ -269,16 +269,23 @@ func (c *Client) EnsureUnitNamespace(ctx context.Context, name, slug, namespace 
 		return err
 	}
 
+	// 预留少量平台构建资源配额，避免单位配额用满时无法创建镜像构建 Job 与临时 PVC；
+	// 用户环境额度仍由平台数据库按单位上限严格校验。
+	const (
+		buildReserveCPUMilli = int64(2000)
+		buildReserveMemMi    = int64(2048)
+	)
+	buildReserveStorageGi := storageGi
 	quota := &corev1.ResourceQuota{
 		ObjectMeta: metav1.ObjectMeta{Name: QuotaName, Namespace: namespace, Labels: labels},
 		Spec: corev1.ResourceQuotaSpec{Hard: corev1.ResourceList{
-			corev1.ResourceRequestsCPU:            *resource.NewMilliQuantity(cpuMilli, resource.DecimalSI),
-			corev1.ResourceRequestsMemory:         *resource.NewQuantity(memMi*1024*1024, resource.BinarySI),
-			corev1.ResourceLimitsCPU:              *resource.NewMilliQuantity(cpuMilli, resource.DecimalSI),
-			corev1.ResourceLimitsMemory:           *resource.NewQuantity(memMi*1024*1024, resource.BinarySI),
-			corev1.ResourceRequestsStorage:        *resource.NewQuantity(storageGi*1024*1024*1024, resource.BinarySI),
-			corev1.ResourcePersistentVolumeClaims: *resource.NewQuantity(50, resource.DecimalSI),
-			corev1.ResourcePods:                   *resource.NewQuantity(50, resource.DecimalSI),
+			corev1.ResourceRequestsCPU:            *resource.NewMilliQuantity(cpuMilli+buildReserveCPUMilli, resource.DecimalSI),
+			corev1.ResourceRequestsMemory:         *resource.NewQuantity((memMi+buildReserveMemMi)*1024*1024, resource.BinarySI),
+			corev1.ResourceLimitsCPU:              *resource.NewMilliQuantity(cpuMilli+buildReserveCPUMilli, resource.DecimalSI),
+			corev1.ResourceLimitsMemory:           *resource.NewQuantity((memMi+buildReserveMemMi)*1024*1024, resource.BinarySI),
+			corev1.ResourceRequestsStorage:        *resource.NewQuantity((storageGi+buildReserveStorageGi)*1024*1024*1024, resource.BinarySI),
+			corev1.ResourcePersistentVolumeClaims: *resource.NewQuantity(54, resource.DecimalSI),
+			corev1.ResourcePods:                   *resource.NewQuantity(54, resource.DecimalSI),
 		}},
 	}
 	if err := c.applyQuota(ctx, quota); err != nil {
@@ -303,8 +310,8 @@ func (c *Client) EnsureUnitNamespace(ctx context.Context, name, slug, namespace 
 		Spec: corev1.LimitRangeSpec{Limits: []corev1.LimitRangeItem{{
 			Type: corev1.LimitTypeContainer,
 			Max: corev1.ResourceList{
-				corev1.ResourceCPU:    *resource.NewMilliQuantity(cpuMilli, resource.DecimalSI),
-				corev1.ResourceMemory: *resource.NewQuantity(memMi*1024*1024, resource.BinarySI),
+				corev1.ResourceCPU:    *resource.NewMilliQuantity(cpuMilli+buildReserveCPUMilli, resource.DecimalSI),
+				corev1.ResourceMemory: *resource.NewQuantity((memMi+buildReserveMemMi)*1024*1024, resource.BinarySI),
 			},
 			DefaultRequest: corev1.ResourceList{
 				corev1.ResourceCPU:    *resource.NewMilliQuantity(defReqCPU, resource.DecimalSI),

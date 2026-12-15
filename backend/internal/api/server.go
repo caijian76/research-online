@@ -20,20 +20,24 @@ import (
 	"research-platform/backend/internal/db"
 	"research-platform/backend/internal/kube"
 	"research-platform/backend/internal/models"
+	"research-platform/backend/internal/registry"
 )
 
 type Server struct {
-	db      *db.DB
-	kube    *kube.Client
-	auth    *auth.Manager
-	cfg     config.Config
-	webFS   http.Handler
-	hub     *eventHub
-	version string
+	db          *db.DB
+	kube        *kube.Client
+	auth        *auth.Manager
+	cfg         config.Config
+	webFS       http.Handler
+	hub         *eventHub
+	version     string
+	registry    *registry.Client
+	imageWorker *imageWorker
 }
 
 func New(database *db.DB, kc *kube.Client, am *auth.Manager, cfg config.Config, version string) *Server {
-	s := &Server{db: database, kube: kc, auth: am, cfg: cfg, hub: newEventHub(), version: version}
+	s := &Server{db: database, kube: kc, auth: am, cfg: cfg, hub: newEventHub(), version: version, registry: registry.New(cfg)}
+	s.imageWorker = newImageWorker(s)
 	webDir := os.Getenv("WEB_DIR")
 	if webDir == "" {
 		webDir = "./web"
@@ -64,6 +68,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/templates", s.withAuth(s.handleListTemplates))
 	mux.HandleFunc("GET /api/template-categories", s.withAuth(s.handleListTemplateCategories))
 	mux.HandleFunc("GET /api/platform-settings", s.withAuth(s.handlePlatformSettings))
+
+	mux.HandleFunc("GET /api/custom-images", s.withAuth(s.handleListCustomImages))
+	mux.HandleFunc("GET /api/custom-images/source-snapshots", s.withAuth(s.handleListImageSourceSnapshots))
+	mux.HandleFunc("POST /api/custom-images", s.withAuth(s.handleCreateCustomImage))
+	mux.HandleFunc("GET /api/custom-images/{id}", s.withAuth(s.handleGetCustomImage))
+	mux.HandleFunc("POST /api/custom-images/{id}/retire", s.withAuth(s.handleRetireCustomImage))
+	mux.HandleFunc("DELETE /api/custom-images/{id}", s.withAuth(s.handleDeleteCustomImage))
 
 	mux.HandleFunc("GET /api/environments", s.withAuth(s.handleListEnvironments))
 	mux.HandleFunc("POST /api/environments", s.withAuth(s.handleCreateEnvironment))
@@ -98,6 +109,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PATCH /api/units/{id}/members/{uid}", s.withAuth(s.handleUpdateMember))
 	mux.HandleFunc("DELETE /api/units/{id}/members/{uid}", s.withAuth(s.handleDeleteMember))
 	mux.HandleFunc("GET /api/units/{id}/environments", s.withAuth(s.handleListUnitEnvironments))
+	mux.HandleFunc("GET /api/units/{id}/templates", s.withAuth(s.handleListUnitTemplates))
+	mux.HandleFunc("POST /api/units/{id}/templates", s.withAuth(s.handleCreateUnitTemplate))
+	mux.HandleFunc("PATCH /api/units/{id}/templates/{tid}", s.withAuth(s.handleUpdateUnitTemplate))
+	mux.HandleFunc("DELETE /api/units/{id}/templates/{tid}", s.withAuth(s.handleDeleteUnitTemplate))
 
 	mux.HandleFunc("GET /api/admin/overview", s.withAdmin(s.handleOverview))
 	mux.HandleFunc("GET /api/admin/settings", s.withAdmin(s.handleGetSettings))
@@ -190,10 +205,16 @@ func scopesForWrite(method, path string) []string {
 	// 单位成员/单位本身 → 单位详情 + 概览 + 单位列表
 	case strings.HasPrefix(path, "/api/units/") ||
 		strings.HasPrefix(path, "/api/admin/units"):
+		if strings.Contains(path, "/templates") {
+			return []string{"templates", "unit", "units", "overview"}
+		}
 		return []string{"unit", "units", "overview"}
 	// 模板管理
 	case strings.HasPrefix(path, "/api/admin/templates"):
-		return []string{"templates"}
+		return []string{"templates", "images"}
+	// 自定义镜像
+	case strings.HasPrefix(path, "/api/custom-images"):
+		return []string{"images"}
 	// 用户管理
 	case strings.HasPrefix(path, "/api/admin/users"):
 		return []string{"users", "overview"}

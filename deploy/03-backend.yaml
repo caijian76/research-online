@@ -52,6 +52,10 @@ spec:
               value: /app/web
             - name: LISTEN_ADDR
               value: ":8080"
+          volumeMounts:
+            - name: registry-auth
+              mountPath: /etc/registry-auth
+              readOnly: true
           ports:
             - name: http
               containerPort: 8080
@@ -74,6 +78,11 @@ spec:
             limits:
               cpu: "2"
               memory: 1Gi
+      volumes:
+        - name: registry-auth
+          secret:
+            secretName: research-registry-auth
+            optional: true
 ---
 apiVersion: v1
 kind: Service

@@ -10,7 +10,7 @@ let reconnectTimer = null
 let reconnectDelay = 1000
 const listeners = new Set() // { scopes:Set, handler:Function }
 let everConnected = false
-const FULL_REFRESH_SCOPES = ['environments', 'env', 'ports', 'snapshots', 'storages', 'unit', 'units', 'overview', 'templates', 'users', 'settings', 'audit']
+const FULL_REFRESH_SCOPES = ['environments', 'env', 'ports', 'snapshots', 'storages', 'unit', 'units', 'overview', 'templates', 'users', 'settings', 'images', 'audit']
 
 function wsURL() {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
