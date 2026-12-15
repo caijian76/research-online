@@ -1,6 +1,6 @@
 name: release-image
 
-# 只在打 tag 或发布 Release 时构建镜像。
+# 只在打 tag 或发布 Release 时构建镜像（后端与自定义镜像构建器）。
 # 普通 push（含 main）和 PR 一律不触发，节省 CI 时间与 registry 存储。
 #
 #   push tag v1.2.3     -> 1.2.3, 1.2, sha-<7位>
@@ -35,6 +35,7 @@ concurrency:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository_owner }}/research-platform-backend
+  BUILDER_IMAGE_NAME: ${{ github.repository_owner }}/research-platform-image-builder
   GOPROXY: https://proxy.golang.org,direct
   DEFAULT_PLATFORMS: linux/amd64,linux/arm64
 
@@ -141,6 +142,44 @@ jobs:
           provenance: false
           sbom: false
 
+      - name: 生成构建器标签与元数据
+        id: meta-builder
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.BUILDER_IMAGE_NAME }}
+          # 与后端镜像保持完全一致的标签规则
+          flavor: |
+            latest=false
+          tags: |
+            type=sha,format=short,prefix=sha-
+            type=ref,event=tag,enable=${{ github.event_name == 'push' || github.event_name == 'release' }}
+            type=semver,pattern={{version}},enable=${{ startsWith(github.ref, 'refs/tags/') }}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ startsWith(github.ref, 'refs/tags/') }}
+            type=raw,value=latest,enable=${{ github.event_name == 'release' }}
+            type=raw,value=${{ inputs.tag }},enable=${{ github.event_name == 'workflow_dispatch' && inputs.tag != '' }}
+          labels: |
+            org.opencontainers.image.title=research-platform-image-builder
+            org.opencontainers.image.description=科研云平台自定义镜像构建器
+            org.opencontainers.image.vendor=research-platform
+            org.opencontainers.image.version=${{ github.ref_name }}
+
+      - name: 构建并推送镜像构建器
+        id: build-builder
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: images/image-builder/Containerfile.multiarch
+          platforms: ${{ inputs.platforms || env.DEFAULT_PLATFORMS }}
+          push: true
+          tags: ${{ steps.meta-builder.outputs.tags }}
+          labels: ${{ steps.meta-builder.outputs.labels }}
+          build-args: |
+            GOPROXY=${{ env.GOPROXY }}
+          cache-from: type=gha,scope=builder
+          cache-to: type=gha,mode=max,scope=builder
+          provenance: false
+          sbom: false
+
       - name: 写入任务摘要
         run: |
           {
@@ -149,12 +188,18 @@ jobs:
             echo "| 项 | 值 |"
             echo "| --- | --- |"
             echo "| 触发 | \`${{ github.event_name }}\` / \`${{ github.ref_name }}\` |"
-            echo "| 镜像 | \`${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}\` |"
+            echo "| 后端镜像 | \`${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}\` |"
+            echo "| 后端 Digest | \`${{ steps.build.outputs.digest }}\` |"
+            echo "| 构建器镜像 | \`${{ env.REGISTRY }}/${{ env.BUILDER_IMAGE_NAME }}\` |"
+            echo "| 构建器 Digest | \`${{ steps.build-builder.outputs.digest }}\` |"
             echo "| 平台 | \`${{ inputs.platforms || env.DEFAULT_PLATFORMS }}\` |"
-            echo "| Digest | \`${{ steps.build.outputs.digest }}\` |"
             echo
-            echo "标签："
+            echo "后端标签："
             echo '```'
             echo "${{ steps.meta.outputs.tags }}"
+            echo '```'
+            echo "构建器标签："
+            echo '```'
+            echo "${{ steps.meta-builder.outputs.tags }}"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"

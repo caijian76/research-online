@@ -1,0 +1,42 @@
+# syntax=docker/dockerfile:1.7
+#
+# 多架构镜像构建器（CI 专用）。构建上下文必须是仓库根目录：
+#
+#   docker buildx build --platform linux/amd64,linux/arm64 \
+#     -f images/image-builder/Containerfile.multiarch .
+#
+# 在构建机原生平台完成 Go 交叉编译，生成目标平台的 crane 与 rpimage-export。
+
+ARG GO_IMAGE=golang:1.24-alpine
+ARG RUNTIME_IMAGE=alpine:3.20
+
+# ---------- 工具编译（交叉编译，不依赖 QEMU） ----------
+FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS builder
+
+ARG TARGETOS=linux
+ARG TARGETARCH
+ARG GOPROXY=https://proxy.golang.org,direct
+ENV GOPROXY=${GOPROXY}
+
+WORKDIR /src/backend
+
+COPY backend/go.mod backend/go.sum ./
+RUN go mod download
+
+COPY backend/ ./
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+      go build -trimpath -ldflags "-s -w" -o /out/crane github.com/google/go-containerregistry/cmd/crane \
+ && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+      go build -trimpath -ldflags "-s -w" -o /out/rpimage-export ./cmd/rpimage-export
+
+# ---------- 运行时 ----------
+FROM ${RUNTIME_IMAGE} AS runtime
+
+RUN apk add --no-cache ca-certificates
+
+COPY --from=builder /out/crane          /usr/local/bin/crane
+COPY --from=builder /out/rpimage-export /usr/local/bin/rpimage-export
+RUN chmod 0755 /usr/local/bin/crane /usr/local/bin/rpimage-export
+
+ENTRYPOINT []
+CMD ["/bin/sh"]
