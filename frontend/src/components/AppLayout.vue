@@ -9,6 +9,7 @@
         </div>
       </div>
       <el-menu :default-active="route.path" router background-color="transparent" text-color="#cbd5e1">
+        <div class="menu-group">我的</div>
         <el-menu-item index="/">
           <el-icon><DataBoard /></el-icon><span>工作台</span>
         </el-menu-item>
@@ -19,12 +20,12 @@
           <el-icon><FolderOpened /></el-icon><span>共享存储</span>
         </el-menu-item>
 
-        <el-sub-menu v-if="auth.unitAdminUnits.length" index="units-admin">
-          <template #title><el-icon><OfficeBuilding /></el-icon><span>单位管理</span></template>
+        <template v-if="auth.unitAdminUnits.length">
+          <div class="menu-group">单位管理</div>
           <el-menu-item v-for="m in auth.unitAdminUnits" :key="m.unit_id" :index="`/unit/${m.unit_id}`">
-            {{ m.unit_name }}
+            <el-icon><OfficeBuilding /></el-icon><span>{{ m.unit_name }}</span>
           </el-menu-item>
-        </el-sub-menu>
+        </template>
 
         <template v-if="auth.isAdmin">
           <div class="menu-group">平台管理</div>

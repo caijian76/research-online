@@ -45,7 +45,7 @@
               <el-button type="primary" @click="openAddMember"><el-icon><Plus /></el-icon>&nbsp;新增成员</el-button>
             </div>
             <el-table :data="members" size="default">
-              <el-table-column label="成员" min-width="170">
+              <el-table-column label="成员" width="220">
                 <template #default="{ row }">
                   <div style="font-weight: 600">
                     {{ row.display_name || row.username }}
@@ -54,35 +54,35 @@
                   <div class="small muted mono">{{ row.username }}</div>
                 </template>
               </el-table-column>
-              <el-table-column label="角色" width="120">
+              <el-table-column label="角色" width="130">
                 <template #default="{ row }">
                   <el-tag size="small" :type="row.role === 'unit_admin' ? 'warning' : 'info'">
                     {{ row.role === 'unit_admin' ? '二级管理员' : '科研人员' }}
                   </el-tag>
                 </template>
               </el-table-column>
-              <el-table-column label="CPU (运行中/上限)" width="160">
+              <el-table-column label="CPU (运行中/上限)" min-width="170">
                 <template #default="{ row }">
                   {{ cpuCores(row.used_cpu_milli) }} / {{ cpuCores(row.cpu_milli) }} 核
                   <el-progress :percentage="pct(row.used_cpu_milli, row.cpu_milli)" :stroke-width="4" />
                 </template>
               </el-table-column>
-              <el-table-column label="内存 (运行中/上限)" width="165">
+              <el-table-column label="内存 (运行中/上限)" min-width="170">
                 <template #default="{ row }">
                   {{ memGiB(row.used_mem_mi) }} / {{ memGiB(row.mem_mi) }} GiB
                   <el-progress :percentage="pct(row.used_mem_mi, row.mem_mi)" :stroke-width="4" color="#7c3aed" />
                 </template>
               </el-table-column>
-              <el-table-column label="存储 (已分配/上限)" width="165">
+              <el-table-column label="存储 (已分配/上限)" min-width="170">
                 <template #default="{ row }">
                   {{ gi(row.used_storage_gi) }} / {{ gi(row.storage_gi) }} GiB
                   <el-progress :percentage="pct(row.used_storage_gi, row.storage_gi)" :stroke-width="4" color="#059669" />
                 </template>
               </el-table-column>
-              <el-table-column label="环境" width="70" align="center">
+              <el-table-column label="环境" width="80" align="center">
                 <template #default="{ row }">{{ row.env_count }}</template>
               </el-table-column>
-              <el-table-column label="操作" width="150" fixed="right">
+              <el-table-column label="操作" width="160" fixed="right">
                 <template #default="{ row }">
                   <el-button link type="primary" @click="openEditMember(row)">编辑配额</el-button>
                   <el-button v-if="row.user_id !== auth.user?.id" link type="danger" @click="removeMember(row)">移除</el-button>
