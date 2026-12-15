@@ -1,0 +1,12 @@
+# 仅在 postgres-data 不存在时由 scripts/deploy.sh 创建（PVC storageClassName 创建后不可修改）。
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-data
+  namespace: research-system
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: __POSTGRES_STORAGE_CLASS__
+  resources:
+    requests:
+      storage: 5Gi

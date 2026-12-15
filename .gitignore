@@ -11,3 +11,5 @@
 .DS_Store
 .env
 .env.*
+# 部署本地环境参数
+/deploy/deploy.env

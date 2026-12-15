@@ -3,10 +3,70 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
+DEPLOY_ENV_FILE="${DEPLOY_ENV_FILE:-$ROOT/deploy/deploy.env}"
+if [ -f "$DEPLOY_ENV_FILE" ]; then
+  echo "==> loading deploy env: $DEPLOY_ENV_FILE"
+  set -a
+  # shellcheck disable=SC1090
+  . "$DEPLOY_ENV_FILE"
+  set +a
+fi
+
+if [ -z "${STORAGE_CLASS:-}" ]; then
+  EXISTING_STORAGE_CLASS="$(kubectl -n research-system get configmap research-platform-config -o jsonpath='{.data.STORAGE_CLASS}' 2>/dev/null || true)"
+  STORAGE_CLASS="${EXISTING_STORAGE_CLASS:-rook-ceph-block}"
+fi
+if [ -z "${SHARED_STORAGE_CLASS:-}" ]; then
+  EXISTING_SHARED_STORAGE_CLASS="$(kubectl -n research-system get configmap research-platform-config -o jsonpath='{.data.SHARED_STORAGE_CLASS}' 2>/dev/null || true)"
+  SHARED_STORAGE_CLASS="${EXISTING_SHARED_STORAGE_CLASS:-rook-cephfs}"
+fi
+POSTGRES_STORAGE_CLASS="${POSTGRES_STORAGE_CLASS:-$STORAGE_CLASS}"
+
+if [ -z "$STORAGE_CLASS" ] || [ -z "$SHARED_STORAGE_CLASS" ] || [ -z "$POSTGRES_STORAGE_CLASS" ]; then
+  echo "ERROR: storage class variables must not be empty" >&2
+  exit 1
+fi
+
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+
+render() {
+  local src="$1" dst="$2"
+  sed \
+    -e "s|__STORAGE_CLASS__|${STORAGE_CLASS}|g" \
+    -e "s|__SHARED_STORAGE_CLASS__|${SHARED_STORAGE_CLASS}|g" \
+    -e "s|__POSTGRES_STORAGE_CLASS__|${POSTGRES_STORAGE_CLASS}|g" \
+    "$src" > "$dst"
+}
+
+echo "==> storage classes: STORAGE_CLASS=${STORAGE_CLASS} SHARED_STORAGE_CLASS=${SHARED_STORAGE_CLASS} POSTGRES_STORAGE_CLASS=${POSTGRES_STORAGE_CLASS}"
+
 echo "==> applying manifests"
 kubectl apply -f "$ROOT/deploy/00-namespace-rbac.yaml"
+
+if kubectl -n research-system get secret research-db >/dev/null 2>&1; then
+  echo "==> secret/research-db already exists, keep existing"
+else
+  kubectl apply -f "$ROOT/deploy/01-postgres-secret.yaml"
+fi
+
+if kubectl -n research-system get pvc postgres-data >/dev/null 2>&1; then
+  echo "==> pvc/postgres-data already exists, skip creating (storageClassName is immutable)"
+else
+  render "$ROOT/deploy/01-postgres-pvc.yaml" "$TMP_DIR/01-postgres-pvc.yaml"
+  kubectl apply -f "$TMP_DIR/01-postgres-pvc.yaml"
+fi
+
 kubectl apply -f "$ROOT/deploy/01-postgres.yaml"
-kubectl apply -f "$ROOT/deploy/02-secrets-config.yaml"
+
+if kubectl -n research-system get secret research-platform-secrets >/dev/null 2>&1; then
+  echo "==> secret/research-platform-secrets already exists, keep existing"
+else
+  kubectl apply -f "$ROOT/deploy/02-secrets.yaml"
+fi
+
+render "$ROOT/deploy/02-config.yaml" "$TMP_DIR/02-config.yaml"
+kubectl apply -f "$TMP_DIR/02-config.yaml"
 
 REGISTRY_AUTHFILE="${REGISTRY_AUTHFILE:-/root/.docker/config.json}"
 if [ -f "$REGISTRY_AUTHFILE" ]; then

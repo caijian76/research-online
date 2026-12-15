@@ -114,9 +114,13 @@ research-platform/
 │   └── workspace/               # 可选示例工作区镜像（默认构建脚本未使用）
 ├── deploy/                      # Kubernetes 清单
 │   ├── 00-namespace-rbac.yaml
-│   ├── 01-postgres.yaml
-│   ├── 02-secrets-config.yaml
-│   └── 03-backend.yaml
+│   ├── 01-postgres-secret.yaml  # 仅在 research-db 不存在时创建
+│   ├── 01-postgres-pvc.yaml     # 仅在 postgres-data 不存在时创建
+│   ├── 01-postgres.yaml         # PostgreSQL Deployment / Service
+│   ├── 02-secrets.yaml          # 仅在 research-platform-secrets 不存在时创建
+│   ├── 02-config.yaml           # ConfigMap（存储类由 deploy.env 渲染）
+│   ├── 03-backend.yaml
+│   └── deploy.env.example       # 环境参数示例（复制为 deploy.env）
 ├── scripts/
 │   ├── build.sh                 # 构建前后端、镜像并导入 containerd
 │   └── deploy.sh                # 应用清单并等待 rollout
@@ -170,10 +174,24 @@ make release   # 构建并部署
 
 ```bash
 cd /root/research-platform
+cp deploy/deploy.env.example deploy/deploy.env
+# 按 `kubectl get sc` 的实际结果修改 deploy/deploy.env 中的存储类名称
 bash scripts/deploy.sh
 ```
 
-脚本会应用 `deploy/` 下清单、尝试从 `REGISTRY_AUTHFILE`（默认 `/root/.docker/config.json`）创建或更新 `research-system` 下的 `research-registry-auth` Secret、将 ConfigMap 的 `PUBLIC_HOST` 与 `CUSTOM_IMAGE_REGISTRY_ALIAS_IP` 自动设置为节点 InternalIP，并等待 PostgreSQL 与后端 rollout 完成。
+`scripts/deploy.sh` 会：
+
+- 加载 `deploy/deploy.env`（可通过 `DEPLOY_ENV_FILE` 指定其他文件），渲染 `STORAGE_CLASS`、`SHARED_STORAGE_CLASS`、`POSTGRES_STORAGE_CLASS`；未设置时优先沿用现有 ConfigMap 中的存储类配置，再回退开发默认值；
+- 应用 `00-namespace-rbac.yaml`；
+- `research-db` Secret 与 `postgres-data` PVC 仅在不存在时创建，已有集群升级时不会修改不可变的 PVC 存储类，也不会覆盖已有数据库密码；
+- 应用 PostgreSQL Deployment / Service；
+- `research-platform-secrets` Secret 仅在不存在时创建，不会覆盖已有环境密钥；
+- 渲染并应用 ConfigMap（`02-config.yaml`）；
+- 从 `REGISTRY_AUTHFILE`（默认 `/root/.docker/config.json`）创建或更新 `research-system` 下的 `research-registry-auth` Secret；
+- 将 ConfigMap 的 `PUBLIC_HOST` 与 `CUSTOM_IMAGE_REGISTRY_ALIAS_IP` 自动设置为节点 InternalIP；
+- 应用 `03-backend.yaml` 并等待 PostgreSQL 与后端 rollout 完成。
+
+> `deploy/deploy.env` 已加入 `.gitignore`，用于保存各环境自己的存储类配置；首次部署仍需先修改 `deploy/01-postgres-secret.yaml`、`deploy/02-secrets.yaml` 中的占位密码与密钥。已有环境需要轮换密钥时请直接更新 Kubernetes Secret，部署脚本不会覆盖已有 Secret。
 
 `research-registry-auth` 文件会被挂载到后端容器的 `/etc/registry-auth/config.json`，用于后端及后端创建的镜像构建 Job 访问自定义镜像产物仓库（`CUSTOM_IMAGE_REGISTRY`，即 `sealos.hub:5000`）。镜像构建器本身从 GHCR 拉取，需确保 `ghcr.io/caijian76/research-platform-image-builder` 包可见性为 public。修改仓库凭证后重新执行 `scripts/deploy.sh` 即可更新 Secret；若未提供凭证文件，部署仍会继续但自定义镜像制作可能因无法推送产物而失败。
 
@@ -190,7 +208,7 @@ http://<NodeIP>:30080
 密码：  Admin@12345
 ```
 
-> 生产环境请立即修改 `deploy/02-secrets-config.yaml` 中的 `ADMIN_PASSWORD`、`JWT_SECRET`、`SECRET_KEY`、`POSTGRES_PASSWORD` 后再首次部署，并在平台内修改管理员密码。
+> 生产环境请立即修改 `deploy/01-postgres-secret.yaml` 与 `deploy/02-secrets.yaml` 中的 `POSTGRES_PASSWORD`、`ADMIN_PASSWORD`、`JWT_SECRET`、`SECRET_KEY` 后再首次部署，并在平台内修改管理员密码。
 
 ### CI：发布镜像
 
@@ -282,7 +300,11 @@ http://<NodeIP>:30080
 ### 配置修改后的生效方式
 
 ```bash
-kubectl -n research-system apply -f deploy/02-secrets-config.yaml
+# 修改 deploy/deploy.env 后重新执行部署脚本，会重新渲染 ConfigMap 并重启后端
+bash scripts/deploy.sh
+
+# 也可以直接编辑 ConfigMap 后重启后端
+kubectl -n research-system edit configmap research-platform-config
 kubectl -n research-system rollout restart deployment/research-platform
 ```
 
