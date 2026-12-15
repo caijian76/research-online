@@ -238,6 +238,13 @@ func (d *DB) CountCustomImagesByUnit(ctx context.Context, unitID int64) (int, er
 	return n, err
 }
 
+func (d *DB) CountOtherCustomImagesByDigest(ctx context.Context, repository, manifestDigest string, excludeID int64) (int, error) {
+	var n int
+	err := d.pool.QueryRow(ctx, `SELECT count(*) FROM custom_images WHERE repository=$1 AND manifest_digest=$2 AND id<>$3 AND status<>'purged'`,
+		repository, manifestDigest, excludeID).Scan(&n)
+	return n, err
+}
+
 func (d *DB) CountActiveBuildsByEnv(ctx context.Context, envID int64) (int, error) {
 	var n int
 	err := d.pool.QueryRow(ctx, `SELECT count(*) FROM custom_images WHERE source_env_id=$1 AND status IN ('queued','preparing','building','verifying')`, envID).Scan(&n)

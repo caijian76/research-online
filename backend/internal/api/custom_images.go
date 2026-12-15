@@ -332,10 +332,17 @@ func (s *Server) handleDeleteCustomImage(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	if img.ManifestDigest != "" {
-		ref := s.registry.TargetDigestRef(img.Repository, img.ManifestDigest)
-		if err := s.registry.Delete(r.Context(), ref); err != nil && !isRegistryNotFound(err) {
-			writeError(w, http.StatusBadGateway, "删除仓库镜像失败: "+err.Error())
+		shared, err := s.db.CountOtherCustomImagesByDigest(r.Context(), img.Repository, img.ManifestDigest, id)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
 			return
+		}
+		if shared == 0 {
+			ref := s.registry.TargetDigestRef(img.Repository, img.ManifestDigest)
+			if err := s.registry.Delete(r.Context(), ref); err != nil && !isRegistryNotFound(err) {
+				writeError(w, http.StatusBadGateway, "删除仓库镜像失败: "+err.Error())
+				return
+			}
 		}
 	}
 	if err := s.db.PurgeCustomImage(r.Context(), id, u.ID, u.Username); err != nil {
