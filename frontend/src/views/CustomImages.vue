@@ -15,7 +15,7 @@
             <el-tag size="small" :type="statusInfo(row.status).type">{{ statusInfo(row.status).label }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="镜像" min-width="240">
+        <el-table-column label="镜像" width="180">
           <template #default="{ row }">
             <div style="font-weight: 600">{{ row.name }}</div>
             <div class="mono small muted">{{ row.tag }}</div>
@@ -29,7 +29,7 @@
             <div class="small muted">快照：{{ row.source_snapshot_name || '-' }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="基础镜像 / 产物" min-width="250">
+        <el-table-column label="基础镜像 / 产物" min-width="380">
           <template #default="{ row }">
             <div class="mono small muted break" :title="row.base_image_ref">基础：{{ shortRef(row.base_image_ref) }}</div>
             <div v-if="row.manifest_digest" class="mono small break" :title="row.image_ref">产物：{{ shortRef(row.repository + ':' + row.tag) }}</div>

@@ -14,7 +14,7 @@
         已分配给单位：CPU {{ cpuCores(overview.allocated?.cpu_milli) }} 核 · 内存 {{ memGiB(overview.allocated?.mem_mi) }} GiB · 存储 {{ gi(overview.allocated?.storage_gi) }} GiB。
         平台上限不能低于已分配量。
       </el-alert>
-      <el-form :model="form" label-width="150px">
+      <el-form class="settings-form" :model="form" label-width="170px" label-position="left">
         <el-form-item label="CPU 总上限" required>
           <el-input-number v-model="form.cpu_cores" :min="0.1" :step="1" :precision="2" />
           <span class="unit">核</span>
@@ -109,6 +109,15 @@ onBeforeUnmount(() => offEvents())
 
 <style scoped>
 .unit { margin-left: 8px; color: #6b7280; font-size: 13px; }
+.settings-form :deep(.el-form-item__label)::before {
+  content: '*';
+  margin-right: 4px;
+  visibility: hidden;
+}
+.settings-form :deep(.el-form-item.is-required:not(.is-no-asterisk) > .el-form-item__label)::before {
+  visibility: visible;
+  color: var(--el-color-danger);
+}
 .storage-class-list { display: flex; flex-direction: column; gap: 6px; width: 100%; }
 .storage-class-row { display: flex; align-items: center; gap: 10px; }
 </style>
