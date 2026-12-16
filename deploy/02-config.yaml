@@ -14,7 +14,7 @@ data:
   CUSTOM_IMAGES_ENABLED: "true"
   CUSTOM_IMAGE_REGISTRY: "sealos.hub:5000"
   CUSTOM_IMAGE_REPOSITORY: "research-platform/custom-images"
-  CUSTOM_IMAGE_BUILDER_IMAGE: "ghcr.io/caijian76/research-platform-image-builder:0.6.11"
+  CUSTOM_IMAGE_BUILDER_IMAGE: "ghcr.io/caijian76/research-platform-image-builder:0.6.12"
   CUSTOM_IMAGE_REGISTRY_INSECURE: "true"
   CUSTOM_IMAGE_REGISTRY_AUTH_FILE: "/etc/registry-auth/config.json"
   CUSTOM_IMAGE_REGISTRY_ALIAS_HOST: "sealos.hub"
