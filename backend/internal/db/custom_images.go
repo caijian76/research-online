@@ -199,6 +199,21 @@ func (d *DB) RetireCustomImage(ctx context.Context, id, by int64, byName string)
 	return tx.Commit(ctx)
 }
 
+func (d *DB) RepublishCustomImage(ctx context.Context, id int64) error {
+	tx, err := d.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `UPDATE custom_images SET status='ready',retired_at=NULL,retired_by=0,retired_by_name='',updated_at=now() WHERE id=$1`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE image_tags SET state='published' WHERE custom_image_id=$1`, id); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 func (d *DB) PurgeCustomImage(ctx context.Context, id, by int64, byName string) error {
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {

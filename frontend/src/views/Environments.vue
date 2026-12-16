@@ -41,7 +41,7 @@
                   <el-tag v-if="t.scope === 'unit'" size="small" type="warning" style="margin-left: 4px">本单位</el-tag>
                   <el-tag v-else size="small" type="info" style="margin-left: 4px">平台</el-tag>
                   <el-tag v-if="t.rootpv" size="small" type="success" style="margin-left: 4px">持久化</el-tag>
-                  <el-tag v-if="t.ephemeral" size="small" type="info" style="margin-left: 4px">临时</el-tag>
+                  <el-tag v-if="t.ephemeral && allowEphemeral" size="small" type="info" style="margin-left: 4px">临时</el-tag>
                 </span>
               </el-option>
             </el-select>
@@ -68,7 +68,7 @@
             <div class="tpl-label">环境模式</div>
             <el-radio-group v-model="form.rootpv" @change="applyTemplateDefaults">
               <el-radio v-if="selectedTemplate.rootpv" :value="true">持久化</el-radio>
-              <el-radio v-if="selectedTemplate.ephemeral" :value="false">
+              <el-radio v-if="allowEphemeral && selectedTemplate.ephemeral" :value="false">
                 临时
                 <el-tooltip placement="top" effect="light">
                   <template #content>临时模式，环境停止后数据即还原，用户数据丢失。临时存储限制为 {{ ephemeralStorageMi }}MiB，如超额，环境可能被强制停止</template>
@@ -202,6 +202,7 @@ const templates = ref([])
 const categories = ref([])
 const sharedStorages = ref([])
 const ephemeralStorageMi = ref(500)
+const allowEphemeral = ref(true)
 const units = ref([])
 const memberships = ref([])
 const loading = ref(false)
@@ -262,8 +263,11 @@ watch(() => form.mem_gib, () => {
   if (form.shm_enabled && form.shm_mi > shmMaxMi.value) form.shm_mi = shmMaxMi.value
 })
 
+const usableTemplates = computed(() => (
+  allowEphemeral.value ? templates.value : templates.value.filter((t) => t.rootpv)
+))
 const filteredTemplates = computed(() => (
-  form.category_id ? templates.value.filter((t) => t.category_id === form.category_id) : templates.value
+  form.category_id ? usableTemplates.value.filter((t) => t.category_id === form.category_id) : usableTemplates.value
 ))
 const selectedTemplate = computed(() => templates.value.find((t) => t.id === form.template_id))
 const selectedQuota = computed(() => {
@@ -342,8 +346,10 @@ async function loadOptions() {
   try {
     const ps = await api.get('/platform-settings')
     ephemeralStorageMi.value = Number(ps.ephemeral_storage_mi) || 500
+    allowEphemeral.value = ps.allow_ephemeral !== false
   } catch {
     ephemeralStorageMi.value = 500
+    allowEphemeral.value = true
   }
   if (auth.isAdmin) {
     units.value = await api.get('/admin/units')
@@ -387,10 +393,10 @@ async function openCreate() {
     return
   }
   form.unit_id = memberships.value[0].unit_id
-  const firstCategory = categories.value.find((c) => templates.value.some((t) => t.category_id === c.id))
+  const firstCategory = categories.value.find((c) => usableTemplates.value.some((t) => t.category_id === c.id))
     || categories.value[0]
   form.category_id = firstCategory?.id ?? null
-  form.template_id = templates.value.find((t) => t.category_id === form.category_id)?.id || null
+  form.template_id = usableTemplates.value.find((t) => t.category_id === form.category_id)?.id || null
   form.name = ''
   form.cpu_cores = 2
   form.mem_gib = 4
@@ -456,8 +462,12 @@ function applyTemplateDefaults() {
     servicesTemplateId = null
     return
   }
-  if (form.rootpv && !t.rootpv) form.rootpv = false
-  if (!form.rootpv && !t.ephemeral) form.rootpv = true
+  if (!allowEphemeral.value) {
+    form.rootpv = true
+  } else {
+    if (form.rootpv && !t.rootpv) form.rootpv = false
+    if (!form.rootpv && !t.ephemeral) form.rootpv = true
+  }
   form.cpu_cores = Math.max(0.1, Number(t.cpu_milli) / 1000)
   form.mem_gib = Math.max(0.25, Number(t.mem_mi) / 1024)
   form.storage_gib = form.rootpv ? (Number(t.storage_gi) || 10) : 0
@@ -528,6 +538,10 @@ async function create() {
   const t = selectedTemplate.value
   if (!t) {
     ElMessage.warning('请选择容器模板')
+    return
+  }
+  if (!form.rootpv && !allowEphemeral.value) {
+    ElMessage.warning('平台未开启临时环境')
     return
   }
   if (form.rootpv && !t.rootpv) {

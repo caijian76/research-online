@@ -27,7 +27,11 @@
           <el-input-number v-model="form.storage_gib" :min="1" :step="10" :precision="0" />
           <span class="unit">GiB</span>
         </el-form-item>
-        <el-form-item label="单个临时存储上限" required>
+        <el-form-item label="允许临时环境">
+          <el-switch v-model="form.allow_ephemeral" />
+          <span class="small muted" style="margin-left: 10px">关闭后禁止创建临时环境，并隐藏单个临时存储上限设置</span>
+        </el-form-item>
+        <el-form-item v-if="form.allow_ephemeral" label="单个临时存储上限" required>
           <el-input-number v-model="form.ephemeral_storage_mi" :min="1" :step="100" :precision="0" />
           <span class="unit">MiB</span>
           <span class="small muted" style="margin-left: 10px">临时环境 Pod 使用 ephemeral-storage 限制，超额可能被强制停止</span>
@@ -62,7 +66,7 @@ import { cpuCores, memGiB, gi } from '@/utils'
 const loading = ref(false)
 const saving = ref(false)
 const overview = ref({})
-const form = reactive({ cpu_cores: 8, mem_gib: 16, storage_gib: 500, ephemeral_storage_mi: 500 })
+const form = reactive({ cpu_cores: 8, mem_gib: 16, storage_gib: 500, ephemeral_storage_mi: 500, allow_ephemeral: true })
 
 async function load(silent = false) {
   if (!silent) loading.value = true
@@ -73,6 +77,7 @@ async function load(silent = false) {
     form.mem_gib = Number(l.mem_mi) / 1024
     form.storage_gib = Number(l.storage_gi)
     form.ephemeral_storage_mi = Number(l.ephemeral_storage_mi) || 500
+    form.allow_ephemeral = l.allow_ephemeral !== false
   } finally {
     if (!silent) loading.value = false
   }
@@ -85,7 +90,8 @@ async function save() {
       cpu_milli: Math.round(Number(form.cpu_cores) * 1000),
       mem_mi: Math.round(Number(form.mem_gib) * 1024),
       storage_gi: Math.round(Number(form.storage_gib)),
-      ephemeral_storage_mi: Math.round(Number(form.ephemeral_storage_mi))
+      ephemeral_storage_mi: Math.round(Number(form.ephemeral_storage_mi)),
+      allow_ephemeral: !!form.allow_ephemeral
     })
     ElMessage.success('平台资源上限已更新')
     await load()

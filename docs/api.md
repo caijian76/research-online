@@ -113,7 +113,7 @@
 - **CustomImage**：`id, name, description, repository, tag, image_ref, status(queued|preparing|building|verifying|ready|failed|retired|purged), base_image_ref, base_image_digest, architecture, manifest_digest, config_digest, layer_digest, compressed_size, uncompressed_size, source_snapshot_id, source_snapshot_name, source_env_id, source_env_name, source_env_namespace, source_env_pod_name, source_template_id, source_template_name, owner_unit_id?, owner_unit_name?, created_by, created_by_name, created_at, started_at?, finished_at?, build_job_namespace, build_job_name, build_pvc_name, error, retired_at?, retired_by_name?, purged_at?, purged_by_name?, template_refs, env_refs`
 - **SourceSnapshot**：`snapshot_id, snapshot_name, description, k8s_name, status, size_bytes, created_at, env_id, env_name, pod_name, pvc_name, namespace, unit_id, unit_name, user_id, username, template_id, template_name, image, rootpv, buildable, build_block_reason?, active_builds`
 - **AuditLog**：`id, user_id, username, action, target, detail, created_at`
-- **PlatformLimits**：`cpu_milli, mem_mi, storage_gi, ephemeral_storage_mi`
+- **PlatformLimits**：`cpu_milli, mem_mi, storage_gi, ephemeral_storage_mi, allow_ephemeral`
 - **Overview**：`nodes[{name, cpu_milli, mem_mi, ready, role}], cluster_cpu_milli, cluster_mem_mi, platform_limits{}, allocated{}, unit_count, user_count, env_count, running_env_count, storage_class, shared_storage_class`
 - **Usage**：`cpu_milli, mem_mi, storage_gi, storage_allocated_gi?, env_count`
 
@@ -139,7 +139,7 @@
 |---|---|
 | `GET /api/templates` | `Template[]`（仅启用） |
 | `GET /api/template-categories` | `[{id, code, name, sort}]` |
-| `GET /api/platform-settings` | `{ephemeral_storage_mi}` |
+| `GET /api/platform-settings` | `{ephemeral_storage_mi, allow_ephemeral}` |
 
 ## 5. 科研环境
 
@@ -292,7 +292,7 @@
 |---|---|---|
 | `GET /api/admin/overview` | — | `Overview` |
 | `GET /api/admin/settings` | — | `PlatformLimits` |
-| `PUT /api/admin/settings` | `PlatformLimits`（四值均 >0，且不小于已分配总量） | `PlatformLimits` |
+| `PUT /api/admin/settings` | `PlatformLimits`（CPU/内存/存储 >0 且不小于已分配总量；开启临时环境时 `ephemeral_storage_mi` >0） | `PlatformLimits` |
 | `GET /api/admin/units` | — | `UnitView[]` |
 | `POST /api/admin/units` | `{name, slug, description, cpu_milli, mem_mi, storage_gi, disabled}`（slug 2–32 位小写字母/数字/连字符） | 201 `Unit`（同时创建 K8s namespace、配额与 lxcfs label） |
 | `PATCH /api/admin/units/{id}` | 同 POST | `Unit` |
@@ -318,6 +318,7 @@
 | `GET /api/custom-images/source-snapshots` | — | `SourceSnapshot[]`（已就绪、可制作的 RootPV 环境快照） |
 | `POST /api/custom-images` | `{snapshot_id, name, description, tag, confirm_publication}` | 202 `CustomImage`（status=queued，后台 Job 异步制作） |
 | `POST /api/custom-images/{id}/retire` | — | `CustomImage`（下架；被模板引用时 409） |
+| `POST /api/custom-images/{id}/republish` | — | `CustomImage`（重新上架；仅 `retired` 状态可用） |
 | `DELETE /api/custom-images/{id}` | — | `CustomImage`（物理删除；被模板或环境引用时 409；tag 永久不可复用） |
 
 模板接口新增 `custom_image_id`：选择自定义镜像时由后端把 `image` 固定为镜像 digest，同时返回 `image_display`（`repository:tag`）用于页面展示；环境创建时实际镜像 `image` 仍保存 digest，`image_display` 返回 `repository:tag`，Pod/RootPV 始终按 digest 运行。

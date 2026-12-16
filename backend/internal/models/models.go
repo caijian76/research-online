@@ -290,6 +290,7 @@ type PlatformLimits struct {
 	MemMi              int64 `json:"mem_mi"`
 	StorageGi          int64 `json:"storage_gi"`
 	EphemeralStorageMi int64 `json:"ephemeral_storage_mi"`
+	AllowEphemeral     bool  `json:"allow_ephemeral"`
 }
 
 type NodeInfo struct {

@@ -52,6 +52,7 @@
         <el-table-column label="操作" width="150" fixed="right">
           <template #default="{ row }">
             <el-button v-if="row.status === 'ready'" link type="warning" @click="retire(row)">下架</el-button>
+            <el-button v-if="row.status === 'retired'" link type="primary" @click="republish(row)">上架</el-button>
             <el-button v-if="['ready','retired','failed'].includes(row.status)" link type="danger" @click="remove(row)">删除</el-button>
             <el-tooltip v-if="row.error" placement="top" effect="light">
               <template #content><div style="max-width:420px;white-space:pre-wrap">{{ row.error }}</div></template>
@@ -225,6 +226,15 @@ async function retire(row) {
     await ElMessageBox.confirm(`确定下架镜像「${row.name}」吗？下架后不能再被新模板选择，已使用该镜像的环境不受影响；tag 仍不可复用。`, '下架镜像', { type: 'warning' })
     await api.post(`/custom-images/${row.id}/retire`)
     ElMessage.success('镜像已下架')
+    await load()
+  } catch {}
+}
+
+async function republish(row) {
+  try {
+    await ElMessageBox.confirm(`确定重新上架镜像「${row.name}」吗？上架后模板可重新选择该镜像；tag 仍不可复用。`, '上架镜像', { type: 'warning' })
+    await api.post(`/custom-images/${row.id}/republish`)
+    ElMessage.success('镜像已上架')
     await load()
   } catch {}
 }

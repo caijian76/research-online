@@ -272,7 +272,8 @@ CREATE TABLE IF NOT EXISTS settings (
 	cpu_milli BIGINT NOT NULL DEFAULT 0,
 	mem_mi BIGINT NOT NULL DEFAULT 0,
 	storage_gi BIGINT NOT NULL DEFAULT 0,
-	ephemeral_storage_mi BIGINT NOT NULL DEFAULT 500
+	ephemeral_storage_mi BIGINT NOT NULL DEFAULT 500,
+	allow_ephemeral BOOLEAN NOT NULL DEFAULT TRUE
 );
 INSERT INTO settings (id) VALUES (1) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS audit_logs (
@@ -324,6 +325,7 @@ func (d *DB) Migrate(ctx context.Context) error {
 		`ALTER TABLE templates ALTER COLUMN category_id SET NOT NULL`,
 		`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='templates_category_id_fkey') THEN ALTER TABLE templates ADD CONSTRAINT templates_category_id_fkey FOREIGN KEY (category_id) REFERENCES template_categories(id) ON DELETE RESTRICT; END IF; END $$`,
 		`ALTER TABLE settings ADD COLUMN IF NOT EXISTS ephemeral_storage_mi BIGINT NOT NULL DEFAULT 500`,
+		`ALTER TABLE settings ADD COLUMN IF NOT EXISTS allow_ephemeral BOOLEAN NOT NULL DEFAULT TRUE`,
 		`ALTER TABLE environments ADD COLUMN IF NOT EXISTS shared_storage_id BIGINT NOT NULL DEFAULT 0`,
 		`ALTER TABLE environments ADD COLUMN IF NOT EXISTS shared_pvc_name TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE environments ADD COLUMN IF NOT EXISTS shared_mount_path TEXT NOT NULL DEFAULT ''`,
@@ -1608,12 +1610,12 @@ func (d *DB) CountEnvironments(ctx context.Context) (int, int, error) {
 
 func (d *DB) GetPlatformLimits(ctx context.Context) (models.PlatformLimits, error) {
 	var l models.PlatformLimits
-	err := d.pool.QueryRow(ctx, `SELECT cpu_milli,mem_mi,storage_gi,ephemeral_storage_mi FROM settings WHERE id=1`).Scan(&l.CPUMilli, &l.MemMi, &l.StorageGi, &l.EphemeralStorageMi)
+	err := d.pool.QueryRow(ctx, `SELECT cpu_milli,mem_mi,storage_gi,ephemeral_storage_mi,allow_ephemeral FROM settings WHERE id=1`).Scan(&l.CPUMilli, &l.MemMi, &l.StorageGi, &l.EphemeralStorageMi, &l.AllowEphemeral)
 	return l, err
 }
 
 func (d *DB) SetPlatformLimits(ctx context.Context, l models.PlatformLimits) error {
-	_, err := d.pool.Exec(ctx, `UPDATE settings SET cpu_milli=$1,mem_mi=$2,storage_gi=$3,ephemeral_storage_mi=$4 WHERE id=1`, l.CPUMilli, l.MemMi, l.StorageGi, l.EphemeralStorageMi)
+	_, err := d.pool.Exec(ctx, `UPDATE settings SET cpu_milli=$1,mem_mi=$2,storage_gi=$3,ephemeral_storage_mi=$4,allow_ephemeral=$5 WHERE id=1`, l.CPUMilli, l.MemMi, l.StorageGi, l.EphemeralStorageMi, l.AllowEphemeral)
 	return err
 }
 

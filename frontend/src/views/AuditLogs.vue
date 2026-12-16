@@ -110,6 +110,10 @@ const actionLabels = {
   restore_snapshot: '恢复快照',
   create_env_port: '添加端口映射',
   delete_env_port: '删除端口映射',
+  create_custom_image: '制作自定义镜像',
+  retire_custom_image: '下架自定义镜像',
+  republish_custom_image: '上架自定义镜像',
+  purge_custom_image: '删除自定义镜像',
   delete_audit_logs: '清理审计日志'
 }
 

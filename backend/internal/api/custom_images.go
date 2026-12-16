@@ -286,6 +286,42 @@ func (s *Server) handleRetireCustomImage(w http.ResponseWriter, r *http.Request,
 	writeJSON(w, http.StatusOK, updated)
 }
 
+func (s *Server) handleRepublishCustomImage(w http.ResponseWriter, r *http.Request, u *models.User) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	all, units, ok := s.imageManageScope(w, r, u)
+	if !ok {
+		return
+	}
+	img, err := s.db.GetCustomImage(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "镜像不存在")
+		return
+	}
+	if !s.canManageCustomImage(all, units, img) {
+		writeError(w, http.StatusForbidden, "无权操作该镜像")
+		return
+	}
+	if img.Status != "retired" {
+		writeError(w, http.StatusConflict, "只有已下架的镜像可以上架")
+		return
+	}
+	if img.ManifestDigest == "" {
+		writeError(w, http.StatusConflict, "自定义镜像缺少 digest，不能上架")
+		return
+	}
+	if err := s.db.RepublishCustomImage(r.Context(), id); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.db.Audit(r.Context(), u.ID, u.Username, "republish_custom_image", img.Tag, img.ImageRef)
+	updated, _ := s.db.GetCustomImage(r.Context(), id)
+	writeJSON(w, http.StatusOK, updated)
+}
+
 func (s *Server) handleDeleteCustomImage(w http.ResponseWriter, r *http.Request, u *models.User) {
 	id, err := pathID(r, "id")
 	if err != nil {

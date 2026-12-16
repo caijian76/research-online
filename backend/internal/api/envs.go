@@ -392,6 +392,17 @@ func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusBadRequest, "该模板不支持临时模式")
 		return
 	}
+	if !mode {
+		limits, err := s.db.GetPlatformLimits(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if !limits.AllowEphemeral {
+			writeError(w, http.StatusBadRequest, "平台未开启临时环境")
+			return
+		}
+	}
 	cpu := req.CPUMilli
 	if cpu <= 0 {
 		cpu = tpl.CPUMilli

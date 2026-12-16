@@ -423,7 +423,7 @@ RootPV 环境会：
 3. 由 RootPV 控制器依据上述注解，将 PVC 内容作为容器的持久化根文件系统；
 4. RootPV 环境同时设置 `nodeSelector: openfuyao.cn/persistent-rootfs=true`，调度到支持 RootPV 的节点。
 
-临时环境不创建 PVC，Pod 删除后数据即还原、用户数据丢失。平台按全局设置的单个临时存储上限（`ephemeral-storage`）限制临时环境，超额可能被强制停止。
+临时环境不创建 PVC，Pod 删除后数据即还原、用户数据丢失。平台可按全局设置的单个临时存储上限（`ephemeral-storage`）限制临时环境，超额可能被强制停止；平台设置中关闭「允许临时环境」后，将禁止创建临时环境并隐藏创建界面中的临时选项。
 
 ---
 
