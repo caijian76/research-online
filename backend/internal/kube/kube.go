@@ -365,6 +365,20 @@ func (c *Client) DeleteUnitNamespace(ctx context.Context, namespace string) erro
 	return err
 }
 
+func imagePullPolicyFor(image string) corev1.PullPolicy {
+	if strings.Contains(image, "@") {
+		return corev1.PullIfNotPresent
+	}
+	name := image
+	if i := strings.LastIndex(name, "/"); i >= 0 {
+		name = name[i+1:]
+	}
+	if !strings.Contains(name, ":") || strings.HasSuffix(name, ":latest") {
+		return corev1.PullAlways
+	}
+	return corev1.PullIfNotPresent
+}
+
 func (c *Client) buildPod(e *models.Environment, sshPassword, vncPassword, coderPassword, jupyterPassword string) *corev1.Pod {
 	if vncPassword == "" {
 		vncPassword = "changeme"
@@ -492,7 +506,7 @@ func (c *Client) buildPod(e *models.Environment, sshPassword, vncPassword, coder
 			Containers: []corev1.Container{{
 				Name:            "workspace",
 				Image:           e.Image,
-				ImagePullPolicy: corev1.PullIfNotPresent,
+				ImagePullPolicy: imagePullPolicyFor(e.Image),
 				Env:             envVars,
 				Ports:           ports,
 				VolumeMounts:    mounts,

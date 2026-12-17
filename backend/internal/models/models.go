@@ -137,6 +137,7 @@ type Environment struct {
 	JupyterService     string        `json:"jupyter_service"`
 	Image              string        `json:"image"`
 	ImageDisplay       string        `json:"image_display"`
+	ImagePinned        string        `json:"-"`
 	CPUMilli           int64         `json:"cpu_milli"`
 	MemMi              int64         `json:"mem_mi"`
 	StorageGi          int64         `json:"storage_gi"`

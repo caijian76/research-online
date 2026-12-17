@@ -131,6 +131,7 @@ CREATE TABLE IF NOT EXISTS environments (
 	coder_service TEXT NOT NULL DEFAULT '',
 	jupyter_service TEXT NOT NULL DEFAULT '',
 	image TEXT NOT NULL DEFAULT '',
+	image_pinned TEXT NOT NULL DEFAULT '',
 	cpu_milli BIGINT NOT NULL,
 	mem_mi BIGINT NOT NULL,
 	storage_gi BIGINT NOT NULL DEFAULT 0,
@@ -326,6 +327,7 @@ func (d *DB) Migrate(ctx context.Context) error {
 		`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='templates_category_id_fkey') THEN ALTER TABLE templates ADD CONSTRAINT templates_category_id_fkey FOREIGN KEY (category_id) REFERENCES template_categories(id) ON DELETE RESTRICT; END IF; END $$`,
 		`ALTER TABLE settings ADD COLUMN IF NOT EXISTS ephemeral_storage_mi BIGINT NOT NULL DEFAULT 500`,
 		`ALTER TABLE settings ADD COLUMN IF NOT EXISTS allow_ephemeral BOOLEAN NOT NULL DEFAULT TRUE`,
+		`ALTER TABLE environments ADD COLUMN IF NOT EXISTS image_pinned TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE environments ADD COLUMN IF NOT EXISTS shared_storage_id BIGINT NOT NULL DEFAULT 0`,
 		`ALTER TABLE environments ADD COLUMN IF NOT EXISTS shared_pvc_name TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE environments ADD COLUMN IF NOT EXISTS shared_mount_path TEXT NOT NULL DEFAULT ''`,
@@ -996,14 +998,14 @@ func (d *DB) DeleteTemplate(ctx context.Context, id int64) error {
 
 // ---------- environments ----------
 
-const envCols = `id,name,unit_id,user_id,template_id,namespace,pod_name,pvc_name,ssh_service,vnc_service,coder_service,jupyter_service,image,image_display,custom_image_id,
+const envCols = `id,name,unit_id,user_id,template_id,namespace,pod_name,pvc_name,ssh_service,vnc_service,coder_service,jupyter_service,image,image_display,image_pinned,custom_image_id,
 	cpu_milli,mem_mi,storage_gi,rootpv,graphical,coder_enabled,jupyter_enabled,shm_enabled,shm_mi,ssh_port,vnc_port,coder_port,jupyter_port,node_port_ssh,node_port_vnc,node_port_coder,node_port_jupyter,ssh_user,
 	ssh_password_enc,vnc_password_enc,coder_password_enc,jupyter_password_enc,desired_state,status,status_message,created_at,updated_at,template_graphical,template_coder_enabled,template_jupyter_enabled,
 	shared_storage_id,shared_pvc_name,shared_mount_path,shared_read_only`
 
 func scanEnv(row pgx.Row) (*models.Environment, error) {
 	var e models.Environment
-	err := row.Scan(&e.ID, &e.Name, &e.UnitID, &e.UserID, &e.TemplateID, &e.Namespace, &e.PodName, &e.PVCName, &e.SSHService, &e.VNCService, &e.CoderService, &e.JupyterService, &e.Image, &e.ImageDisplay, &e.CustomImageID,
+	err := row.Scan(&e.ID, &e.Name, &e.UnitID, &e.UserID, &e.TemplateID, &e.Namespace, &e.PodName, &e.PVCName, &e.SSHService, &e.VNCService, &e.CoderService, &e.JupyterService, &e.Image, &e.ImageDisplay, &e.ImagePinned, &e.CustomImageID,
 		&e.CPUMilli, &e.MemMi, &e.StorageGi, &e.RootPV, &e.Graphical, &e.CoderEnabled, &e.JupyterEnabled, &e.ShmEnabled, &e.ShmMi, &e.SSHPort, &e.VNCPort, &e.CoderPort, &e.JupyterPort, &e.NodePortSSH, &e.NodePortVNC, &e.NodePortCoder, &e.NodePortJupyter, &e.SSHUser,
 		&e.SSHPasswordEnc, &e.VNCPasswordEnc, &e.CoderPasswordEnc, &e.JupyterPasswordEnc, &e.DesiredState, &e.Status, &e.StatusMessage, &e.CreatedAt, &e.UpdatedAt,
 		&e.TemplateGraphical, &e.TemplateCoder, &e.TemplateJupyter,
@@ -1024,12 +1026,12 @@ func (d *DB) CreateEnvironment(ctx context.Context, e *models.Environment) (*mod
 	}
 	defer tx.Rollback(ctx)
 	env, err := scanEnv(tx.QueryRow(ctx, `INSERT INTO environments
-		(name,unit_id,user_id,template_id,namespace,pod_name,pvc_name,ssh_service,vnc_service,coder_service,jupyter_service,image,image_display,custom_image_id,
+		(name,unit_id,user_id,template_id,namespace,pod_name,pvc_name,ssh_service,vnc_service,coder_service,jupyter_service,image,image_display,image_pinned,custom_image_id,
 		cpu_milli,mem_mi,storage_gi,rootpv,graphical,coder_enabled,jupyter_enabled,shm_enabled,shm_mi,ssh_port,vnc_port,coder_port,jupyter_port,ssh_user,ssh_password_enc,vnc_password_enc,coder_password_enc,jupyter_password_enc,desired_state,status,status_message,template_graphical,template_coder_enabled,template_jupyter_enabled,
 		shared_storage_id,shared_pvc_name,shared_mount_path,shared_read_only)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43)
 		RETURNING `+envCols,
-		e.Name, e.UnitID, e.UserID, e.TemplateID, e.Namespace, e.PodName, e.PVCName, e.SSHService, e.VNCService, e.CoderService, e.JupyterService, e.Image, e.ImageDisplay, e.CustomImageID,
+		e.Name, e.UnitID, e.UserID, e.TemplateID, e.Namespace, e.PodName, e.PVCName, e.SSHService, e.VNCService, e.CoderService, e.JupyterService, e.Image, e.ImageDisplay, e.ImagePinned, e.CustomImageID,
 		e.CPUMilli, e.MemMi, e.StorageGi, e.RootPV, e.Graphical, e.CoderEnabled, e.JupyterEnabled, e.ShmEnabled, e.ShmMi, e.SSHPort, e.VNCPort, e.CoderPort, e.JupyterPort,
 		e.SSHUser, e.SSHPasswordEnc, e.VNCPasswordEnc, e.CoderPasswordEnc, e.JupyterPasswordEnc, e.DesiredState, e.Status, e.StatusMessage,
 		e.TemplateGraphical, e.TemplateCoder, e.TemplateJupyter,
@@ -1710,15 +1712,6 @@ func (d *DB) DeleteAuditLogsBefore(ctx context.Context, cutoff time.Time) (int64
 		return 0, err
 	}
 	return tag.RowsAffected(), nil
-}
-
-// PinEnvironmentImage 将历史环境记录中的可变镜像 tag 固定为 digest。
-func (d *DB) PinEnvironmentImage(ctx context.Context, id int64, oldImage, pinned string) (bool, error) {
-	tag, err := d.pool.Exec(ctx, `UPDATE environments SET image=$3,updated_at=now() WHERE id=$1 AND image=$2`, id, oldImage, pinned)
-	if err != nil {
-		return false, err
-	}
-	return tag.RowsAffected() > 0, nil
 }
 
 func (d *DB) CountUnitTemplates(ctx context.Context, unitID int64) (int, error) {

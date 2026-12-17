@@ -76,7 +76,7 @@
 |---|---|---|
 | id, unit_id, user_id, template_id | int64 | |
 | name, pod_name, namespace, pvc_name | string | name 即主机名/Pod 名 |
-| image | string | 实际运行镜像（创建时固定为 digest） |
+| image | string | 实际运行镜像引用（外部模板为原 tag 地址，自定义镜像为 repository:tag） |
 | image_display | string | 页面展示用镜像地址（自定义镜像为 repository:tag） |
 | custom_image_id | int64? | 绑定的自定义镜像 ID |
 | cpu_milli, mem_mi, storage_gi | int64 | 实际分配 |
@@ -321,7 +321,7 @@
 | `POST /api/custom-images/{id}/republish` | — | `CustomImage`（重新上架；仅 `retired` 状态可用） |
 | `DELETE /api/custom-images/{id}` | — | `CustomImage`（物理删除；被模板或环境引用时 409；tag 永久不可复用） |
 
-模板接口新增 `custom_image_id`：选择自定义镜像时由后端把 `image` 固定为镜像 digest，同时返回 `image_display`（`repository:tag`）用于页面展示；环境创建时实际镜像 `image` 仍保存 digest，`image_display` 返回 `repository:tag`，Pod/RootPV 始终按 digest 运行。
+模板接口新增 `custom_image_id`：选择自定义镜像时由后端把 `image` 固定为镜像 digest，同时返回 `image_display`（`repository:tag`）用于页面展示；环境创建时 `image` 保存外部镜像 tag 地址或自定义镜像的 `repository:tag`，Pod 按该引用拉取镜像，同时记录解析后的 digest 供后续制作自定义镜像使用。
 
 模板可见性：`scope=platform` 的平台模板对所有用户可见；`scope=unit` 的本单位模板仅所属单位成员可见且只能由本单位二级管理员维护。
 

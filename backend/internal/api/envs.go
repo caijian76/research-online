@@ -345,6 +345,7 @@ func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request,
 	if imageDisplay == "" {
 		imageDisplay = tpl.Image
 	}
+	imagePinned := ""
 	var customImageID *int64
 	if tpl.CustomImageID != nil && *tpl.CustomImageID > 0 {
 		img, imgErr := s.db.GetCustomImage(r.Context(), *tpl.CustomImageID)
@@ -352,8 +353,9 @@ func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request,
 			writeError(w, http.StatusBadRequest, "模板绑定的自定义镜像不可用")
 			return
 		}
-		imageRef = img.Repository + "@" + img.ManifestDigest
-		imageDisplay = img.Repository + ":" + img.Tag
+		imageRef = img.Repository + ":" + img.Tag
+		imageDisplay = imageRef
+		imagePinned = img.Repository + "@" + img.ManifestDigest
 		id := img.ID
 		customImageID = &id
 	} else {
@@ -362,7 +364,9 @@ func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request,
 			writeError(w, http.StatusBadRequest, "解析模板镜像摘要失败: "+resolveErr.Error())
 			return
 		}
-		imageRef = pinned
+		imageRef = tpl.Image
+		imageDisplay = tpl.Image
+		imagePinned = pinned
 	}
 	// 模板关闭的服务，用户不可启用：即使前端跳过、直接调 API 传 true 也强制关闭。
 	if !tpl.Graphical {
@@ -646,6 +650,7 @@ func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request,
 		JupyterService:     jupyterService,
 		Image:              imageRef,
 		ImageDisplay:       imageDisplay,
+		ImagePinned:        imagePinned,
 		CPUMilli:           cpu,
 		MemMi:              mem,
 		StorageGi:          storage,
@@ -1142,7 +1147,6 @@ func (s *Server) handleStartEnvironment(w http.ResponseWriter, r *http.Request, 
 	if env == nil {
 		return
 	}
-	s.pinLegacyEnvironmentImage(r.Context(), env)
 	if err := s.checkRunningCapacity(r.Context(), env); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -1178,7 +1182,6 @@ func (s *Server) handleRestartEnvironment(w http.ResponseWriter, r *http.Request
 	if env == nil {
 		return
 	}
-	s.pinLegacyEnvironmentImage(r.Context(), env)
 	if err := s.checkRunningCapacity(r.Context(), env); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

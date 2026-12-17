@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"regexp"
 	"strings"
@@ -398,8 +397,8 @@ func isRegistryNotFound(err error) bool {
 	return strings.Contains(msg, "404") || strings.Contains(msg, "NAME_UNKNOWN") || strings.Contains(msg, "MANIFEST_UNKNOWN")
 }
 
-// repairSourceSnapshotImage 对历史环境（镜像保存为 tag）做安全补固定：
-// 只有运行中容器实际使用的 digest 与 tag 当前解析的 digest 一致时，才写回环境记录。
+// repairSourceSnapshotImage 对历史环境（镜像保存为 tag）解析镜像 digest：
+// 只有运行中容器实际使用的 digest 与 tag 当前解析的 digest 一致时才可用于制作镜像。
 func (s *Server) repairSourceSnapshotImage(ctx context.Context, src *models.SourceSnapshot) {
 	if src.Buildable || !src.RootPV || strings.Contains(src.Image, "@sha256:") {
 		return
@@ -422,38 +421,7 @@ func (s *Server) repairSourceSnapshotImage(ctx context.Context, src *models.Sour
 	if !ok || podDigest != digest {
 		return
 	}
-	changed, err := s.db.PinEnvironmentImage(ctx, env.ID, env.Image, pinned)
-	if err != nil {
-		log.Printf("pin legacy environment image %d: %v", env.ID, err)
-		return
-	}
-	if changed {
-		s.db.Audit(ctx, 0, "system", "pin_environment_image", env.Name, env.Namespace+"/"+env.PodName+" "+pinned)
-		log.Printf("pinned legacy environment %d image to %s", env.ID, pinned)
-	}
 	src.Image = pinned
 	src.Buildable = true
 	src.BuildBlockReason = ""
-}
-
-// pinLegacyEnvironmentImage 在启动/重启历史环境前把 tag 固定为当前解析到的 digest。
-func (s *Server) pinLegacyEnvironmentImage(ctx context.Context, env *models.Environment) {
-	if strings.Contains(env.Image, "@sha256:") {
-		return
-	}
-	pinned, _, err := s.registry.ResolvePinned(ctx, env.Image)
-	if err != nil {
-		log.Printf("resolve legacy environment %d image: %v", env.ID, err)
-		return
-	}
-	changed, err := s.db.PinEnvironmentImage(ctx, env.ID, env.Image, pinned)
-	if err != nil {
-		log.Printf("pin legacy environment %d image: %v", env.ID, err)
-		return
-	}
-	if changed {
-		env.Image = pinned
-		s.db.Audit(ctx, 0, "system", "pin_environment_image", env.Name, env.Namespace+"/"+env.PodName+" "+pinned)
-		log.Printf("pinned legacy environment %d image to %s", env.ID, pinned)
-	}
 }

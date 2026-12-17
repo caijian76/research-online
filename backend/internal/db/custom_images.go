@@ -266,7 +266,7 @@ func (d *DB) CountActiveBuildsByEnv(ctx context.Context, envID int64) (int, erro
 	return n, err
 }
 
-const sourceSnapshotCols = `s.id,s.name,s.description,s.k8s_name,s.status,s.size_bytes,s.created_at,e.id,e.name,e.pod_name,e.pvc_name,e.namespace,e.unit_id,COALESCE(u.name,''),e.user_id,COALESCE(usr.username,''),e.template_id,COALESCE(t.name,''),e.image,e.rootpv,(SELECT count(*) FROM custom_images c WHERE c.source_snapshot_id=s.id AND c.status IN ('queued','preparing','building','verifying'))`
+const sourceSnapshotCols = `s.id,s.name,s.description,s.k8s_name,s.status,s.size_bytes,s.created_at,e.id,e.name,e.pod_name,e.pvc_name,e.namespace,e.unit_id,COALESCE(u.name,''),e.user_id,COALESCE(usr.username,''),e.template_id,COALESCE(t.name,''),COALESCE(NULLIF(e.image_pinned,''),e.image),e.rootpv,(SELECT count(*) FROM custom_images c WHERE c.source_snapshot_id=s.id AND c.status IN ('queued','preparing','building','verifying'))`
 
 const sourceSnapshotFrom = ` FROM snapshots s JOIN environments e ON e.id=s.env_id LEFT JOIN units u ON u.id=e.unit_id LEFT JOIN users usr ON usr.id=e.user_id LEFT JOIN templates t ON t.id=e.template_id`
 
