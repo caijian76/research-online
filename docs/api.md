@@ -83,7 +83,7 @@
 | rootpv, graphical, coder_enabled, jupyter_enabled | bool | |
 | shm_enabled, shm_mi | bool/int64 | /dev/shm |
 | ssh_port, vnc_port, coder_port, jupyter_port | int32 | 容器端口 |
-| node_port_ssh / node_port_vnc / node_port_coder / node_port_jupyter | int32 | NodePort（仅 SSH 对外） |
+| node_port_ssh / node_port_vnc / node_port_coder / node_port_jupyter | int32 | 内置服务默认不分配 NodePort；SSH 手动添加 22 端口映射时通过端口列表体现 |
 | ssh_user | string | 固定 root |
 | desired_state / status / status_message | string | 期望态 / 实际态 / 提示 |
 | shared_storage_id, shared_pvc_name, shared_mount_path, shared_read_only | | 共享存储挂载 |

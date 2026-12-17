@@ -29,15 +29,18 @@
               <el-icon><TopRight /></el-icon>&nbsp;WebSSH 终端
             </el-button>
           </div>
-          <div class="code-box">
-            {{ env.ssh?.command || `ssh -p ${env.node_port_ssh} ${env.ssh_user}@${env.ssh?.host}` }}
+          <div v-if="env.ssh?.command" class="code-box">
+            {{ env.ssh.command }}
             <el-button class="copy" size="small" text title="复制 SSH 命令" @click="copy(env.ssh?.command)">
               <el-icon><CopyDocument /></el-icon>
             </el-button>
           </div>
+          <div v-else class="small muted" style="margin: 8px 0">
+            未开启外部 SSH 端口映射，可使用 WebSSH 终端；如需 SSH 访问，请在「更多 → 端口」中添加容器端口 22 的映射。
+          </div>
           <div class="kv">
             <span class="muted">主机</span><span class="mono">{{ env.ssh?.host }}</span>
-            <span class="muted">端口</span><span class="mono">{{ env.node_port_ssh || '-' }}</span>
+            <span class="muted">端口</span><span class="mono">{{ env.ssh?.port || '-' }}</span>
             <span class="muted">用户</span><span class="mono">{{ env.ssh_user }}</span>
             <span class="muted">密码</span>
             <span>

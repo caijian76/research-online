@@ -644,11 +644,8 @@ func (c *Client) SharedStorageState(ctx context.Context, namespace, pvcName stri
 
 func (c *Client) ensureService(ctx context.Context, e *models.Environment, kind string, targetPort, port int32) (*corev1.Service, error) {
 	svcName := ServiceName(e.PodName, kind)
-	// SSH 仍通过 NodePort 对外提供；noVNC/Coder/Jupyter 由后端内部转发。
+	// 所有内置服务仅提供集群内 ClusterIP，由平台内部转发或由用户按需添加 NodePort 映射。
 	desiredType := corev1.ServiceTypeClusterIP
-	if kind == ServiceKindSSH {
-		desiredType = corev1.ServiceTypeNodePort
-	}
 	existing, err := c.cs.CoreV1().Services(e.Namespace).Get(ctx, svcName, metav1.GetOptions{})
 	if err == nil {
 		if !ownedByEnvironment(existing, e) {
@@ -1431,7 +1428,7 @@ func (c *Client) PodState(ctx context.Context, e *models.Environment) (string, s
 // SyncNodeInfo refreshes environment status from the cluster.
 func (c *Client) SyncEnvironment(ctx context.Context, e *models.Environment) (string, string) {
 	status, msg := c.PodState(ctx, e)
-	// 只有 SSH 仍使用 NodePort；其余系统服务由后端内部转发。
+	// 兼容未重启的存量环境：重启前其 SSH Service 可能仍为 NodePort。
 	if e.NodePortSSH == 0 {
 		if svc, err := c.cs.CoreV1().Services(e.Namespace).Get(ctx, SSHServiceName(e.PodName), metav1.GetOptions{}); err == nil {
 			for _, p := range svc.Spec.Ports {

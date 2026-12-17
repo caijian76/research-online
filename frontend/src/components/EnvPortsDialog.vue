@@ -21,11 +21,6 @@
         title="这里只显示通过 NodePort 暴露的端口；noVNC / Coder / Jupyter 由平台内部转发，不在列表中。自定义端口请在容器内启动对应服务后使用。" />
 
       <el-table :data="visibleItems" v-loading="loading" empty-text="还没有 NodePort 端口映射">
-        <el-table-column label="类型" width="150">
-          <template #default="{ row }">
-            <el-tag size="small" :type="kindTag(row.kind).type" effect="plain">{{ kindTag(row.kind).label }}</el-tag>
-          </template>
-        </el-table-column>
         <el-table-column label="容器内端口" width="130">
           <template #default="{ row }">
             <span class="mono">{{ row.container_port }}</span>
@@ -61,7 +56,7 @@
       </el-table>
 
       <div class="small muted" style="margin-top: 10px">
-        自定义端口 {{ data.count || 0 }}/{{ data.max }} 个（系统端口不计入）。达到上限后请先删除已有自定义端口。
+        自定义端口 {{ data.count || 0 }}/{{ data.max }} 个，达到上限后请先删除已有自定义端口。
       </div>
     </div>
 
@@ -107,14 +102,6 @@ const loading = ref(false)
 const addOpen = ref(false)
 const adding = ref(false)
 const form = reactive({ container_port: 8888, protocol: 'TCP' })
-
-function kindTag(kind) {
-  if (kind === 'ssh') return { label: 'SSH', type: 'success' }
-  if (kind === 'vnc') return { label: '图形桌面', type: 'success' }
-  if (kind === 'coder') return { label: 'Coder Server', type: 'success' }
-  if (kind === 'jupyter') return { label: 'Jupyter', type: 'success' }
-  return { label: '自定义', type: 'primary' }
-}
 
 async function load(silent = false) {
   if (!props.envId) return

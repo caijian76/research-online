@@ -195,8 +195,20 @@ func (s *Server) envView(r *http.Request, e *models.Environment, includeSecrets 
 		Port: e.NodePortSSH,
 		User: e.SSHUser,
 	}
-	if e.NodePortSSH > 0 {
-		ssh.Command = fmt.Sprintf("ssh -p %d %s@%s", e.NodePortSSH, e.SSHUser, host)
+	sshPort := e.NodePortSSH
+	if sshPort == 0 {
+		if ports, err := s.db.ListEnvPorts(r.Context(), e.ID); err == nil {
+			for _, p := range ports {
+				if p.ContainerPort == e.SSHPort && strings.EqualFold(p.Protocol, "TCP") && p.NodePort > 0 {
+					sshPort = p.NodePort
+					break
+				}
+			}
+		}
+	}
+	ssh.Port = sshPort
+	if sshPort > 0 {
+		ssh.Command = fmt.Sprintf("ssh -p %d %s@%s", sshPort, e.SSHUser, host)
 	}
 	var vnc *models.VNCConnection
 	if e.Graphical {

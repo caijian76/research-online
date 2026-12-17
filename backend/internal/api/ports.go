@@ -67,9 +67,8 @@ func (s *Server) handleCreatePort(w http.ResponseWriter, r *http.Request, u *mod
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("每个环境最多添加 %d 个自定义端口映射", maxCustomPorts))
 		return
 	}
-	// Built-in SSH/VNC container ports cannot be duplicated.
-	if (env.Graphical && req.ContainerPort == env.VNCPort) || req.ContainerPort == env.SSHPort {
-		writeError(w, http.StatusBadRequest, "该容器端口已被 SSH 或 VNC 端口占用")
+	if env.Graphical && req.ContainerPort == env.VNCPort {
+		writeError(w, http.StatusBadRequest, "该容器端口已被 VNC 端口占用")
 		return
 	}
 	if existing, _ := s.db.GetEnvPortByContainer(r.Context(), env.ID, req.ContainerPort, protocol); existing != nil {

@@ -33,14 +33,14 @@
   - PVC 命名 `{用户名}-{存储名}`，创建在用户所属单位的命名空间；同一份存储可挂载到该用户的多个环境中。
   - 被环境挂载的共享存储不能删除；删除前需先在环境中解除挂载。
 - **连接方式**
-  - SSH：显示主机、NodePort、用户名、root 密码及完整 SSH 命令。
+  - SSH：显示主机、用户名、root 密码与 WebSSH；手动添加容器端口 22 的端口映射后显示 NodePort 及完整 SSH 命令。
   - WebSSH：浏览器内 xterm 终端，**在新标签页以全屏页面打开**。
   - noVNC：通过平台内部转发打开（`/api/environments/{id}/vnc/`），不占用 NodePort。
   - Coder Server / Jupyter：同样通过平台内部转发打开，URL 分别携带 `?tkn=` / `?token=`；不占用 NodePort。
 - **端口映射**
   - 环境列表「更多 → 端口」打开端口映射窗口，集中显示 SSH、图形桌面、Coder Server、Jupyter 与自定义端口。
   - 可添加自定义端口映射：指定容器内端口与协议（TCP/UDP），由 Kubernetes 自动分配 NodePort（不可手动指定），外部通过 `NodeIP:NodePort` 访问。
-  - SSH、图形桌面、Coder Server、Jupyter 端口为系统端口，不可删除；其中 SSH 使用 NodePort，图形桌面 / Coder / Jupyter 由平台内部转发，不占用 NodePort。每个环境最多添加 5 个自定义端口映射。
+  - SSH、图形桌面、Coder Server、Jupyter 端口为系统端口，不可删除；默认仅提供集群内服务，不占用 NodePort。如需对外 SSH，可手动添加容器端口 22 的自定义端口映射。每个环境最多添加 5 个自定义端口映射。
   - 环境列表「端口映射」列以「类型 / 容器内端口 / 访问方式」统一展示系统端口与自定义端口。
 - **命名空间隔离**
   - 平台自身组件运行在 `research-system`。
@@ -68,7 +68,7 @@
                          ├─ Pod (allinone 镜像, RootPV annotations)
                          ├─ PVC (RootPV 持久化根文件系统, rook-ceph-block)
                          ├─ PVC (共享存储, ReadWriteMany, rook-cephfs, {用户名}-{存储名})
-                         ├─ Service ssh      22 → Pod:22（NodePort 自动分配）
+                         ├─ Service ssh      22 → Pod:22（ClusterIP）
                          ├─ Service novnc    ClusterIP:6080 → Pod:<vnc_port>（后端内部转发）
                          ├─ Service coder    ClusterIP → Pod:<coder_port>（可选，后端内部转发）
                          └─ Service jupyter  ClusterIP → Pod:<jupyter_port>（可选，后端内部转发）
@@ -78,7 +78,7 @@
 
 | 方式 | 链路 |
 |---|---|
-| SSH | 浏览器/终端 → `NodeIP:<ssh NodePort>` → Pod:22 |
+| SSH（手动映射） | 浏览器/终端 → `NodeIP:<自定义 22 端口 NodePort>` → Pod:22 |
 | WebSSH | 浏览器 WebSocket → `/api/environments/{id}/webssh` → 后端通过集群内 DNS 连接 `svc-<pod>-ssh:22` |
 | noVNC | 浏览器 → `/api/environments/{id}/vnc/` → 后端代理 → Service:6080 → Pod:6901（websockify） |
 | Coder Server | 浏览器 → `/api/environments/{id}/coder/` → 后端代理 → Service → Pod:<coder_port>（默认 6063） |
@@ -348,7 +348,7 @@ kubectl -n research-system rollout restart deployment/research-platform
 - **图形化界面**：
   - 开启（默认）：显示 VNC 密码输入框；留空自动生成 8 位密码；容器 `SERVICES` 追加 `vnc,websockify`。
   - 关闭：不显示 VNC 密码；不追加 `vnc,websockify`；不创建 noVNC Service/NodePort。
-- **Coder Server / Jupyter**：仅当模板允许时可选。开启后分别追加 `codeserver` / `jupyter` 到 `SERVICES`、注入 `CODESERVER_PW` / `JUPYTER_PW`（留空自动生成 8 位字母数字），并创建对应 NodePort Service。
+- **Coder Server / Jupyter**：仅当模板允许时可选。开启后分别追加 `codeserver` / `jupyter` 到 `SERVICES`、注入 `CODESERVER_PW` / `JUPYTER_PW`（留空自动生成 8 位字母数字），并创建对应 ClusterIP Service。
 - **规格**：创建时只校验单个环境的 CPU/内存不超过个人上限、全部环境存储合计不超过个人与单位上限；不考虑当前运行中 Pod 的 CPU/内存用量。启动时才校验运行中合计是否超过个人与单位上限。
 - **大SHM**：内存配置右侧可开启「大shm」并填写 MiB 大小（不能超过内存的 1/2）。开启后创建 Pod 时会挂载 `medium: Memory` 的 emptyDir 到 `/dev/shm`，`sizeLimit` 为填写值；写入 SHM 的内容占用容器内存，过大可能导致 OOM。
 - **共享存储**：可选择启用并挂载一个自己的共享存储，填写容器内挂载目录，选择只读（默认）或读写。挂载目录不能为 `/`，且不能位于 `/proc`、`/sys`、`/dev`、`/etc` 下。共享存储容量在创建存储时已计入个人额度，挂载本身不重复占用。
