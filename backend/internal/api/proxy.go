@@ -12,7 +12,15 @@ import (
 	"research-platform/backend/internal/models"
 )
 
-const proxyCookieName = "rp_proxy"
+const (
+	proxyCookieName        = "rp_proxy" // legacy scoped cookie, only cleared on logout
+	proxySessionCookieName = "rp_proxy_session"
+	proxySessionCookiePath = "/api/environments"
+)
+
+func secureCookieRequest(r *http.Request) bool {
+	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
 
 // handleProxySession issues a short-lived cookie that authorizes the internal
 // reverse proxy for one environment service. The browser first calls this with
@@ -58,19 +66,19 @@ func (s *Server) handleProxySession(w http.ResponseWriter, r *http.Request, u *m
 		return
 	}
 	ttl := 12 * time.Hour
-	token, err := s.auth.ProxyToken(u.ID, env.ID, kind, ttl)
+	token, err := s.auth.ProxySessionToken(u.ID, ttl)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "创建代理会话失败")
 		return
 	}
 	http.SetCookie(w, &http.Cookie{
-		Name:     proxyCookieName,
+		Name:     proxySessionCookieName,
 		Value:    token,
-		Path:     fmt.Sprintf("/api/environments/%d/%s", env.ID, kind),
+		Path:     proxySessionCookiePath,
 		MaxAge:   int(ttl.Seconds()),
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
+		Secure:   secureCookieRequest(r),
 	})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
@@ -85,19 +93,28 @@ func (s *Server) handleEnvProxy(kind string) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		cookie, err := r.Cookie(proxyCookieName)
+		cookie, err := r.Cookie(proxySessionCookieName)
 		if err != nil {
 			writeError(w, http.StatusUnauthorized, "代理会话不存在，请从连接弹窗重新打开")
 			return
 		}
-		claims, err := s.auth.ParseProxyToken(cookie.Value)
-		if err != nil || claims.EnvID != id || claims.Kind != kind {
+		claims, err := s.auth.ParseProxySessionToken(cookie.Value)
+		if err != nil {
 			writeError(w, http.StatusUnauthorized, "代理会话已失效，请从连接弹窗重新打开")
+			return
+		}
+		user, err := s.db.GetUserByID(r.Context(), claims.UserID)
+		if err != nil || user.Disabled {
+			writeError(w, http.StatusUnauthorized, "代理会话已失效，请重新登录")
 			return
 		}
 		env, err := s.db.GetEnvironment(r.Context(), id)
 		if err != nil {
 			writeError(w, http.StatusNotFound, "环境不存在")
+			return
+		}
+		if !s.envAccess(r, user, env) {
+			writeError(w, http.StatusForbidden, "无权访问该环境")
 			return
 		}
 		if env.Status != "running" {

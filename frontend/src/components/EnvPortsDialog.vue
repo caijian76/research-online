@@ -17,8 +17,8 @@
         </div>
       </div>
 
-      <el-alert type="info" :closable="false" show-icon style="margin-bottom: 12px"
-        title="这里只显示通过 NodePort 暴露的端口；noVNC / Coder / Jupyter 由平台内部转发，不在列表中。自定义端口请在容器内启动对应服务后使用。" />
+      <el-alert type="warning" :closable="false" :show-icon="false" style="margin-bottom: 12px"
+        title="⚠️ 通过 NodePort 暴露的端口，所有人都可以进行访问，请注意安全防范。" />
 
       <el-table :data="visibleItems" v-loading="loading" empty-text="还没有 NodePort 端口映射">
         <el-table-column label="容器内端口" width="130">

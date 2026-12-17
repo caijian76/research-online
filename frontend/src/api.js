@@ -1,5 +1,6 @@
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
+import { clearProxyCookies, takeProxyScopes } from './proxyCookies'
 
 const api = axios.create({ baseURL: '/api', timeout: 30000 })
 
@@ -15,6 +16,8 @@ api.interceptors.response.use(
     const status = err.response?.status
     const msg = err.response?.data?.error || err.message || '请求失败'
     if (status === 401) {
+      const scopes = takeProxyScopes()
+      clearProxyCookies(scopes, true)
       localStorage.removeItem('rp_token')
       localStorage.removeItem('rp_user')
       if (location.pathname !== '/login') location.href = '/login?expired=1'

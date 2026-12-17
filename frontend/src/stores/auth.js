@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import api from '@/api'
 import { closeEvents } from '@/ws'
+import { clearProxyCookies, takeProxyScopes } from '@/proxyCookies'
 
 export const useAuth = defineStore('auth', {
   state: () => ({
@@ -32,6 +33,7 @@ export const useAuth = defineStore('auth', {
       return data
     },
     logout() {
+      const scopes = takeProxyScopes()
       closeEvents()
       this.token = ''
       this.user = null
@@ -39,6 +41,7 @@ export const useAuth = defineStore('auth', {
       this.membershipsLoaded = false
       localStorage.removeItem('rp_token')
       localStorage.removeItem('rp_user')
+      clearProxyCookies(scopes, true)
     }
   }
 })

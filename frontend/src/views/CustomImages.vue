@@ -104,8 +104,26 @@
           <div class="tpl-label">描述</div>
           <el-input v-model="form.description" type="textarea" :rows="2" maxlength="500" show-word-limit />
         </div>
-        <el-checkbox v-model="form.confirm_publication">
-          我确认镜像将包含完整根文件系统内容，制作成功后可由平台容器模板引用
+        <el-checkbox v-model="form.confirm_publication" class="confirm-checkbox">
+          <span class="confirm-text">
+            我确认该快照内，不包含个人隐私和个人安全文件，并已经清理了多余的非必要文件（如安装源文件等），清理了非必要的历史记录等。
+            <el-tooltip placement="top" effect="light" :show-after="200">
+              <template #content>
+                <div class="exclude-tip">
+                  <div class="exclude-col">
+                    <div class="exclude-title">文件夹</div>
+                    <div v-for="p in excludedDirs" :key="p" class="mono">{{ p }}</div>
+                  </div>
+                  <div class="exclude-col">
+                    <div class="exclude-title">文件</div>
+                    <div v-for="p in excludedFiles" :key="p" class="mono">{{ p }}</div>
+                  </div>
+                </div>
+              </template>
+              <span class="exclude-hover">这些文件夹和文件</span>
+            </el-tooltip>
+            ，所做修改已经被系统自动忽略，不会包含在新镜像里。
+          </span>
         </el-checkbox>
       </div>
       <template #footer>
@@ -124,6 +142,8 @@ import { onEvent } from '@/ws'
 import { gi, fmtTime } from '@/utils'
 
 const images = ref([])
+const excludedDirs = ['/tmp', '/run', '/dev', '/proc', '/sys', '/var/tmp', '/var/log', '/var/cache', '/root/.ssh', '/root/.cache', '/lost+found']
+const excludedFiles = ['/root/.bash_history', '/root/.zsh_history', '/etc/hostname', '/etc/hosts', '/etc/resolv.conf', '/etc/ssh/ssh_host_*']
 const templates = ref([])
 const sources = ref([])
 const loading = ref(false)
@@ -267,4 +287,12 @@ onBeforeUnmount(() => off())
 .tpl-hint { font-size: 12px; color: var(--el-text-color-secondary); margin-top: 6px; line-height: 1.5; }
 .hint-warn { color: var(--el-color-warning); font-size: 12px; }
 .source-card { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--el-border-color-lighter); border-radius: 6px; background: var(--el-fill-color-lighter); font-size: 13px; line-height: 1.8; }
+.confirm-checkbox { height: auto; align-items: flex-start; white-space: normal; }
+.confirm-checkbox :deep(.el-checkbox__input) { margin-top: 2px; }
+.confirm-checkbox :deep(.el-checkbox__label) { white-space: normal; line-height: 1.6; }
+.confirm-text { font-size: 13px; color: var(--el-text-color-regular); }
+.exclude-hover { cursor: help; border-bottom: 1px dashed var(--el-border-color); }
+.exclude-tip { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; min-width: 460px; font-size: 12px; line-height: 1.6; }
+.exclude-col { min-width: 0; }
+.exclude-title { font-weight: 600; margin-bottom: 4px; color: var(--el-text-color-primary); }
 </style>

@@ -151,6 +151,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import api from '@/api'
 import { onEvent } from '@/ws'
+import { rememberProxyScope } from '@/proxyCookies'
 import { copyText, cpuCores, memGiB, gi, statusOf, fmtTime } from '@/utils'
 
 const props = defineProps({ modelValue: Boolean, envId: Number })
@@ -230,6 +231,7 @@ async function openProxy(kind, url) {
   const win = window.open('about:blank', '_blank')
   try {
     await api.post(`/environments/${envId}/proxy-session/${kind}`)
+    rememberProxyScope(envId, kind)
     if (win) win.location.replace(target)
     else window.open(target, '_blank', 'noopener')
   } catch (e) {

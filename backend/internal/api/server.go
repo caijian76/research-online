@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -61,6 +62,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /api/events", s.handleEventsWS)
 	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
+	mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
 
 	mux.HandleFunc("GET /api/me", s.withAuth(s.handleMe))
 	mux.HandleFunc("POST /api/me/password", s.withAuth(s.handleChangePassword))
@@ -357,6 +359,62 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	s.db.Audit(r.Context(), user.ID, user.Username, "login", "", "")
 	writeJSON(w, http.StatusOK, map[string]any{"token": token, "user": user})
+}
+
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Scopes []struct {
+			EnvID int64  `json:"env_id"`
+			Kind  string `json:"kind"`
+		} `json:"scopes"`
+	}
+	if r.Body != nil {
+		dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<16))
+		if err := dec.Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			writeError(w, http.StatusBadRequest, "请求格式错误: "+err.Error())
+			return
+		}
+	}
+	if len(req.Scopes) > 100 {
+		writeError(w, http.StatusBadRequest, "清理范围过多")
+		return
+	}
+	secure := secureCookieRequest(r)
+	http.SetCookie(w, &http.Cookie{
+		Name:     proxySessionCookieName,
+		Value:    "",
+		Path:     proxySessionCookiePath,
+		MaxAge:   -1,
+		Expires:  time.Unix(0, 0),
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   secure,
+	})
+	seen := map[string]bool{}
+	for _, scope := range req.Scopes {
+		if scope.EnvID <= 0 {
+			continue
+		}
+		if scope.Kind != "vnc" && scope.Kind != "coder" && scope.Kind != "jupyter" {
+			continue
+		}
+		cookiePath := fmt.Sprintf("/api/environments/%d/%s", scope.EnvID, scope.Kind)
+		if seen[cookiePath] {
+			continue
+		}
+		seen[cookiePath] = true
+		http.SetCookie(w, &http.Cookie{
+			Name:     proxyCookieName,
+			Value:    "",
+			Path:     cookiePath,
+			MaxAge:   -1,
+			Expires:  time.Unix(0, 0),
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+			Secure:   secure,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, u *models.User) {
