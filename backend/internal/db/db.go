@@ -1201,14 +1201,15 @@ func (d *DB) ListEnvironmentsWithNames(ctx context.Context, unitID, userID int64
 		}
 	}
 
-	usernames := map[int64]string{}
+	type userMeta struct{ username, displayName string }
+	users := map[int64]userMeta{}
 	if ids := keysOf(userIDs); len(ids) > 0 {
-		if rows, err := d.pool.Query(ctx, `SELECT id,username FROM users WHERE id = ANY($1)`, ids); err == nil {
+		if rows, err := d.pool.Query(ctx, `SELECT id,username,display_name FROM users WHERE id = ANY($1)`, ids); err == nil {
 			for rows.Next() {
 				var id int64
-				var name string
-				if rows.Scan(&id, &name) == nil {
-					usernames[id] = name
+				var m userMeta
+				if rows.Scan(&id, &m.username, &m.displayName) == nil {
+					users[id] = m
 				}
 			}
 			rows.Close()
@@ -1249,8 +1250,9 @@ func (d *DB) ListEnvironmentsWithNames(ctx context.Context, unitID, userID int64
 			e.UnitName = m.name
 			e.UnitSlug = m.slug
 		}
-		if name, ok := usernames[e.UserID]; ok {
-			e.Username = name
+		if m, ok := users[e.UserID]; ok {
+			e.Username = m.username
+			e.DisplayName = m.displayName
 		}
 		if name, ok := templates[e.TemplateID]; ok {
 			e.TemplateName = name

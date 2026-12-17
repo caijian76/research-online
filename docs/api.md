@@ -88,7 +88,7 @@
 | desired_state / status / status_message | string | 期望态 / 实际态 / 提示 |
 | shared_storage_id, shared_pvc_name, shared_mount_path, shared_read_only | | 共享存储挂载 |
 | services | array | `[{id, name, port, description, enabled}]` |
-| unit_name, unit_slug, username, template_name, shared_storage_name | string? | 列表/详情填充 |
+| unit_name, unit_slug, username, display_name, template_name, shared_storage_name | string? | 列表/详情填充 |
 | template_graphical / template_coder_enabled / template_jupyter_enabled | bool? | 模板能力上限 |
 | created_at / updated_at | time | |
 | ssh | object | `{host, port, user, password?, command}` |

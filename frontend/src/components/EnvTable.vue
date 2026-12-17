@@ -13,9 +13,9 @@
           <div v-else class="small muted">{{ row.template_name || '容器模板' }}</div>
         </template>
       </el-table-column>
-      <el-table-column label="单位 / 用户" min-width="150">
+      <el-table-column label="名称/用户名" min-width="150">
         <template #default="{ row }">
-          <div>{{ row.unit_name }}</div>
+          <div>{{ row.display_name || row.username }}</div>
           <div class="small muted mono">{{ row.username }}</div>
         </template>
       </el-table-column>

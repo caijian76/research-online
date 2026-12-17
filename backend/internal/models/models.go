@@ -168,6 +168,7 @@ type Environment struct {
 	UnitName           string        `json:"unit_name,omitempty"`
 	UnitSlug           string        `json:"unit_slug,omitempty"`
 	Username           string        `json:"username,omitempty"`
+	DisplayName        string        `json:"display_name,omitempty"`
 	TemplateName       string        `json:"template_name,omitempty"`
 	SharedStorageName  string        `json:"shared_storage_name,omitempty"`
 	EphemeralStorageMi int64         `json:"-"`

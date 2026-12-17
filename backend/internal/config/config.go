@@ -95,7 +95,7 @@ func Load() Config {
 		CustomImagesEnabled:          getenvBool("CUSTOM_IMAGES_ENABLED", false),
 		CustomImageRegistry:          registry,
 		CustomImageRepository:        fullRepo,
-		CustomImageBuilderImage:      getenv("CUSTOM_IMAGE_BUILDER_IMAGE", "ghcr.io/caijian76/research-platform-image-builder:0.6.14"),
+		CustomImageBuilderImage:      getenv("CUSTOM_IMAGE_BUILDER_IMAGE", "ghcr.io/caijian76/research-platform-image-builder:0.6.15"),
 		CustomImageRegistryAuth:      getenv("CUSTOM_IMAGE_REGISTRY_AUTH_FILE", ""),
 		CustomImageRegistryInsecure:  getenvBool("CUSTOM_IMAGE_REGISTRY_INSECURE", true),
 		CustomImageRegistryAliasHost: aliasHost,

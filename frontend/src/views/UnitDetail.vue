@@ -45,7 +45,7 @@
               <el-button type="primary" @click="openAddMember"><el-icon><Plus /></el-icon>&nbsp;新增成员</el-button>
             </div>
             <el-table :data="members" size="default">
-              <el-table-column label="成员" width="220">
+              <el-table-column label="名称/用户名" width="220">
                 <template #default="{ row }">
                   <div style="font-weight: 600">
                     {{ row.display_name || row.username }}

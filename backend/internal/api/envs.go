@@ -673,6 +673,7 @@ func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request,
 		Status:             "stopped",
 		StatusMessage:      "环境已创建，尚未启动",
 		Username:           u.Username,
+		DisplayName:        u.DisplayName,
 		UnitSlug:           unit.Slug,
 		UnitName:           unit.Name,
 		Services:           envServices,
@@ -719,9 +720,11 @@ func (s *Server) handleGetEnvironment(w http.ResponseWriter, r *http.Request, u 
 		env.UnitName, env.UnitSlug = unit.Name, unit.Slug
 	}
 	env.Username = u.Username
+	env.DisplayName = u.DisplayName
 	if env.UserID != u.ID {
 		if owner, err := s.db.GetUserByID(r.Context(), env.UserID); err == nil {
 			env.Username = owner.Username
+			env.DisplayName = owner.DisplayName
 		}
 	}
 	s.syncEnv(r, env)
