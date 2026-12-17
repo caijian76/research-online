@@ -20,7 +20,7 @@ spec:
       containers:
         - name: server
           # GHCR 发版镜像（由 tag 触发的 release-image 工作流构建）
-          image: ghcr.io/caijian76/research-platform-backend:0.6.15
+          image: ghcr.io/caijian76/research-platform-backend:0.6.16
           imagePullPolicy: IfNotPresent
           envFrom:
             - configMapRef:
