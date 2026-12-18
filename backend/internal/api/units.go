@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"regexp"
 	"strings"
@@ -137,61 +138,30 @@ func (s *Server) handleUpdateUnit(w http.ResponseWriter, r *http.Request, u *mod
 		writeError(w, http.StatusBadRequest, "CPU / 内存 / 存储上限必须大于 0")
 		return
 	}
-	usage, err := s.db.UsageByUnit(r.Context(), id)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if req.CPUMilli < usage.CPUMilli || req.MemMi < usage.MemMi || req.StorageGi < usage.StorageGi {
-		writeError(w, http.StatusBadRequest, "新的上限不能低于该单位当前运行中的 CPU/内存用量及全部环境存储总量")
-		return
-	}
-	allocatedStorage, err := s.db.SumMemberStorage(r.Context(), id, 0)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if req.StorageGi < allocatedStorage {
-		writeError(w, http.StatusBadRequest, "存储上限不能低于已分配给成员的存储配额合计（存储配额不可超分）")
-		return
-	}
-	unitSharedStorage, err := s.db.SumUnitSharedStorage(r.Context(), id, 0)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if req.StorageGi < allocatedStorage+unitSharedStorage {
-		writeError(w, http.StatusBadRequest, "存储上限不能低于已分配给成员的存储配额与单位共享存储容量合计")
-		return
-	}
 	limits, err := s.platformLimitsOrInit(r)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	allocated, err := s.db.SumUnitLimits(r.Context())
+	updatedUnit, oldUnit, err := s.db.ReserveUpdateUnitLimits(r.Context(), id, req.Name, req.Description, req.CPUMilli, req.MemMi, req.StorageGi, req.Disabled, limits)
 	if err != nil {
+		var qe *db.QuotaError
+		if errors.As(err, &qe) {
+			writeError(w, http.StatusBadRequest, qe.Message)
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	diffCPU := req.CPUMilli - unit.CPUMilli
-	diffMem := req.MemMi - unit.MemMi
-	diffStorage := req.StorageGi - unit.StorageGi
-	if allocated.CPUMilli+diffCPU > limits.CPUMilli || allocated.MemMi+diffMem > limits.MemMi || allocated.StorageGi+diffStorage > limits.StorageGi {
-		writeError(w, http.StatusBadRequest, "超出平台剩余可分配资源")
 		return
 	}
 	if err := s.kube.EnsureUnitNamespace(r.Context(), req.Name, unit.Slug, unit.Namespace, req.CPUMilli, req.MemMi, req.StorageGi); err != nil {
+		if rbErr := s.db.RollbackUnitLimits(r.Context(), oldUnit); rbErr != nil {
+			log.Printf("rollback unit limits %d: %v", oldUnit.ID, rbErr)
+		}
 		writeError(w, http.StatusInternalServerError, "更新单位资源配额失败: "+err.Error())
 		return
 	}
-	if err := s.db.UpdateUnit(r.Context(), id, req.Name, req.Description, req.CPUMilli, req.MemMi, req.StorageGi, req.Disabled); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
 	s.db.Audit(r.Context(), u.ID, u.Username, "update_unit", unit.Name, "")
-	updated, _ := s.db.GetUnit(r.Context(), id)
-	writeJSON(w, http.StatusOK, updated)
+	writeJSON(w, http.StatusOK, updatedUnit)
 }
 
 func (s *Server) handleDeleteUnit(w http.ResponseWriter, r *http.Request, u *models.User) {
@@ -362,33 +332,17 @@ func (s *Server) handleCreateMember(w http.ResponseWriter, r *http.Request, u *m
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	allocatedStorage, aErr := s.db.SumMemberStorage(r.Context(), unitID, 0)
-	if aErr != nil {
-		writeError(w, http.StatusInternalServerError, aErr.Error())
-		return
-	}
-	unitSharedStorage, aErr := s.db.SumUnitSharedStorage(r.Context(), unitID, 0)
-	if aErr != nil {
-		writeError(w, http.StatusInternalServerError, aErr.Error())
-		return
-	}
-	if allocatedStorage+unitSharedStorage+req.StorageGi > unit.StorageGi {
-		writeError(w, http.StatusBadRequest, "成员存储配额合计将超出单位存储上限（存储配额不可超分）")
-		return
-	}
-	user, err := s.db.CreateUser(r.Context(), req.Username, req.Password, req.DisplayName, req.Email, false)
+	_, m, err := s.db.ReserveCreateMember(r.Context(), unitID, req.Username, req.Password, req.DisplayName, req.Email, req.Role, req.CPUMilli, req.MemMi, req.StorageGi)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "创建用户失败: "+err.Error())
+		var qe *db.QuotaError
+		if errors.As(err, &qe) {
+			writeError(w, http.StatusBadRequest, qe.Message)
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "创建成员失败: "+err.Error())
 		return
 	}
-	m, err := s.db.UpsertMember(r.Context(), unitID, user.ID, req.Role, req.CPUMilli, req.MemMi, req.StorageGi)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	s.db.Audit(r.Context(), u.ID, u.Username, "upsert_member", unit.Name+"/"+user.Username, req.Role)
-	m.Username = user.Username
-	m.DisplayName = user.DisplayName
+	s.db.Audit(r.Context(), u.ID, u.Username, "upsert_member", unit.Name+"/"+m.Username, req.Role)
 	writeJSON(w, http.StatusCreated, m)
 }
 
@@ -410,11 +364,6 @@ func (s *Server) handleUpdateMember(w http.ResponseWriter, r *http.Request, u *m
 	target, err := s.db.GetUserByID(r.Context(), userID)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "用户不存在")
-		return
-	}
-	m, err := s.db.GetMembership(r.Context(), unitID, userID)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "该用户不在本单位")
 		return
 	}
 	var req struct {
@@ -446,35 +395,6 @@ func (s *Server) handleUpdateMember(w http.ResponseWriter, r *http.Request, u *m
 		writeError(w, http.StatusBadRequest, "成员资源上限不能超过单位资源上限")
 		return
 	}
-	allocatedStorage, err := s.db.SumMemberStorage(r.Context(), unitID, userID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	unitSharedStorage, err := s.db.SumUnitSharedStorage(r.Context(), unitID, 0)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if allocatedStorage+unitSharedStorage+req.StorageGi > unit.StorageGi {
-		writeError(w, http.StatusBadRequest, "成员存储配额合计将超出单位存储上限（存储配额不可超分）")
-		return
-	}
-	usage, err := s.db.UsageByUser(r.Context(), unitID, userID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if req.CPUMilli < usage.CPUMilli || req.MemMi < usage.MemMi || req.StorageGi < usage.StorageGi {
-		writeError(w, http.StatusBadRequest, "新的用户上限不能低于该用户当前运行中的 CPU/内存用量及全部环境存储总量")
-		return
-	}
-	if m.Role == "unit_admin" && req.Role != "unit_admin" {
-		if s.soleUnitAdmin(r.Context(), unitID) {
-			writeError(w, http.StatusBadRequest, "单位至少需要保留一名二级管理员")
-			return
-		}
-	}
 	if req.Password != "" {
 		if !u.IsPlatformAdmin && target.IsPlatformAdmin {
 			writeError(w, http.StatusForbidden, "二级管理员不能重置平台管理员密码")
@@ -484,19 +404,22 @@ func (s *Server) handleUpdateMember(w http.ResponseWriter, r *http.Request, u *m
 			writeError(w, http.StatusBadRequest, "密码长度至少 8 位")
 			return
 		}
-		if err := s.db.ChangePassword(r.Context(), userID, req.Password); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
 	}
+	displayName := ""
 	if req.DisplayName != "" && !target.IsPlatformAdmin {
-		if err := s.db.UpdateUser(r.Context(), userID, req.DisplayName, target.Email, target.IsPlatformAdmin, target.Disabled, ""); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+		displayName = req.DisplayName
+	}
+	updated, err := s.db.ReserveUpdateMember(r.Context(), unitID, userID, req.Role, req.CPUMilli, req.MemMi, req.StorageGi, req.Password, displayName)
+	if err != nil {
+		var qe *db.QuotaError
+		if errors.As(err, &qe) {
+			writeError(w, http.StatusBadRequest, qe.Message)
 			return
 		}
-	}
-	updated, err := s.db.UpsertMember(r.Context(), unitID, userID, req.Role, req.CPUMilli, req.MemMi, req.StorageGi)
-	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "该用户不在本单位")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -532,32 +455,21 @@ func (s *Server) handleDeleteMember(w http.ResponseWriter, r *http.Request, u *m
 		writeError(w, http.StatusForbidden, "二级管理员不能移除平台管理员")
 		return
 	}
-	m, err := s.db.GetMembership(r.Context(), unitID, userID)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "该用户不在本单位")
-		return
-	}
-	usage, _ := s.db.UsageByUser(r.Context(), unitID, userID)
-	if usage.EnvCount > 0 {
-		writeError(w, http.StatusConflict, "该用户在本单位仍有科研环境，请先删除其环境")
-		return
-	}
-	storageCount, err := s.db.CountSharedStoragesByUser(r.Context(), unitID, userID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if storageCount > 0 {
-		writeError(w, http.StatusConflict, "该用户在本单位仍有共享存储，请先让其删除共享存储")
-		return
-	}
-	if m.Role == "unit_admin" {
-		if s.soleUnitAdmin(r.Context(), unitID) {
-			writeError(w, http.StatusBadRequest, "单位至少需要保留一名二级管理员")
+	if err := s.db.DeleteMemberReserved(r.Context(), unitID, userID); err != nil {
+		var qe *db.QuotaError
+		if errors.As(err, &qe) {
+			writeError(w, http.StatusBadRequest, qe.Message)
 			return
 		}
-	}
-	if err := s.db.DeleteMember(r.Context(), unitID, userID); err != nil {
+		var ce *db.ConflictError
+		if errors.As(err, &ce) {
+			writeError(w, http.StatusConflict, ce.Message)
+			return
+		}
+		if errors.Is(err, db.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "该用户不在本单位")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
