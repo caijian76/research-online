@@ -1097,18 +1097,27 @@ func (d *DB) DeleteUserReserved(ctx context.Context, id int64) error {
 			return err
 		}
 	}
-	var envCount, storageCount int
+	var envCount, personalStorageCount, unitStorageCount int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM environments WHERE user_id=$1`, id).Scan(&envCount); err != nil {
 		return err
 	}
 	if envCount > 0 {
 		return conflictErr(fmt.Sprintf("该用户仍有 %d 个科研环境，请先在「科研环境」中删除后再删除用户", envCount))
 	}
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM shared_storages WHERE user_id=$1`, id).Scan(&storageCount); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM shared_storages WHERE user_id=$1 AND scope='personal'`, id).Scan(&personalStorageCount); err != nil {
 		return err
 	}
-	if storageCount > 0 {
-		return conflictErr(fmt.Sprintf("该用户仍有 %d 个共享存储，请先删除后再删除用户", storageCount))
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM shared_storages WHERE user_id=$1 AND scope='unit'`, id).Scan(&unitStorageCount); err != nil {
+		return err
+	}
+	if personalStorageCount > 0 && unitStorageCount > 0 {
+		return conflictErr(fmt.Sprintf("该用户仍有个人共享存储 %d 个、单位共享存储 %d 个，请先全部删除后再删除用户", personalStorageCount, unitStorageCount))
+	}
+	if personalStorageCount > 0 {
+		return conflictErr(fmt.Sprintf("该用户仍有 %d 个个人共享存储，请先删除后再删除用户", personalStorageCount))
+	}
+	if unitStorageCount > 0 {
+		return conflictErr(fmt.Sprintf("该用户仍有 %d 个单位共享存储，请先处理后再删除用户", unitStorageCount))
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM users WHERE id=$1`, id); err != nil {
 		return err
