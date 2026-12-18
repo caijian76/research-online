@@ -27,7 +27,7 @@
         </div>
         <el-progress :percentage="pct(unitUsedStorageGi, unit.storage_gi)" :stroke-width="6" color="#059669" />
         <div class="small muted" style="margin-top: 6px">
-          已用 = 成员配额已分配 {{ gi(allocatedStorageGi) }} GiB + 单位共享存储 {{ gi(unitSharedStorageGi) }} GiB。
+          已用 = 成员配额已分配 {{ gi(memberAllocatedStorageGi) }} GiB + 单位共享存储 {{ gi(unitSharedStorageGi) }} GiB。
           单位共享存储直接从单位未分配存储配额中获取，不占用二级管理员个人配额。
         </div>
       </div>
@@ -148,7 +148,8 @@ const allocatedStorageGi = computed(() => Number(unitUsage.value?.storage_alloca
 const unitSharedStorageGi = computed(() => (
   storages.value.reduce((sum, s) => sum + Number(s.size_gi || 0), 0)
 ))
-const unitUsedStorageGi = computed(() => allocatedStorageGi.value + unitSharedStorageGi.value)
+const memberAllocatedStorageGi = computed(() => Math.max(0, allocatedStorageGi.value - unitSharedStorageGi.value))
+const unitUsedStorageGi = computed(() => allocatedStorageGi.value)
 const freeStorageGi = computed(() => {
   if (!unit.value) return 0
   return Math.max(0, Number(unit.value.storage_gi || 0) - unitUsedStorageGi.value)

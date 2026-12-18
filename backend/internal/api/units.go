@@ -271,6 +271,9 @@ func (s *Server) handleGetUnit(w http.ResponseWriter, r *http.Request, u *models
 	}
 	unitUsage, _ := s.db.UsageByUnit(r.Context(), id)
 	unitUsage.StorageAllocatedGi, _ = s.db.SumMemberStorage(r.Context(), id, 0)
+	if unitSharedStorage, err := s.db.SumUnitSharedStorage(r.Context(), id, 0); err == nil {
+		unitUsage.StorageAllocatedGi += unitSharedStorage
+	}
 	resp := map[string]any{
 		"unit":          unit,
 		"unit_usage":    unitUsage,

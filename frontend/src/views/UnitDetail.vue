@@ -25,10 +25,10 @@
           <el-progress :percentage="pct(unitUsage.mem_mi, unit.mem_mi)" :stroke-width="6" color="#7c3aed" style="margin-top: 10px" />
         </div>
         <div class="stat-card">
-          <div class="label">存储 已分配（用户配额） / 上限</div>
+          <div class="label">存储 已分配 / 上限</div>
           <div class="value">{{ gi(unitUsage.storage_allocated_gi) }} <span class="small muted">/ {{ gi(unit.storage_gi) }} GiB</span></div>
           <el-progress :percentage="pct(unitUsage.storage_allocated_gi, unit.storage_gi)" :stroke-width="6" color="#059669" style="margin-top: 10px" />
-          <div class="hint">环境与共享存储实际占用 {{ gi(unitUsage.storage_gi) }} GiB</div>
+          <div class="hint">包含成员存储配额与单位共享存储；环境与共享存储实际占用 {{ gi(unitUsage.storage_gi) }} GiB</div>
         </div>
         <div class="stat-card">
           <div class="label">成员 / 环境</div>
@@ -179,7 +179,7 @@ const memberForm = reactive({
 
 const memberStorageAvailable = computed(() => {
   const total = Number(unit.value?.storage_gi || 0)
-  const allocated = members.value.reduce((sum, m) => sum + Number(m.storage_gi || 0), 0)
+  const allocated = Number(unitUsage.value?.storage_allocated_gi || 0)
   const own = editingMember.value ? Number(editingMember.value.storage_gi || 0) : 0
   return Math.max(0, total - (allocated - own))
 })

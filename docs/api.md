@@ -115,7 +115,7 @@
 - **AuditLog**：`id, user_id, username, action, target, detail, created_at`
 - **PlatformLimits**：`cpu_milli, mem_mi, storage_gi, ephemeral_storage_mi, allow_ephemeral`
 - **Overview**：`nodes[{name, cpu_milli, mem_mi, ready, role}], cluster_cpu_milli, cluster_mem_mi, platform_limits{}, allocated{}, unit_count, user_count, env_count, running_env_count, storage_class, shared_storage_class`
-- **Usage**：`cpu_milli, mem_mi, storage_gi, storage_allocated_gi?, env_count`
+- **Usage**：`cpu_milli, mem_mi, storage_gi, storage_allocated_gi?, env_count`（`storage_allocated_gi` 为单位已分配总额度，包含成员存储配额与单位共享存储）
 
 ## 2. 公开接口
 

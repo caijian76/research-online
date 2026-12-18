@@ -657,6 +657,7 @@ func (d *DB) ListUnits(ctx context.Context) ([]models.UnitView, error) {
 		COALESCE((SELECT sum(e.storage_gi) FROM environments e WHERE e.unit_id=u.id),0)
 			+COALESCE((SELECT sum(s.size_gi) FROM shared_storages s WHERE s.unit_id=u.id),0),
 		COALESCE((SELECT sum(m.storage_gi) FROM memberships m WHERE m.unit_id=u.id),0)
+			+COALESCE((SELECT sum(s.size_gi) FROM shared_storages s WHERE s.unit_id=u.id AND s.scope='unit'),0)
 		FROM units u ORDER BY u.id`)
 	if err != nil {
 		return nil, err

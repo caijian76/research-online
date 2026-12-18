@@ -35,7 +35,7 @@
             <el-progress :percentage="pct(row.used_mem_mi, row.mem_mi)" :stroke-width="4" color="#7c3aed" />
           </template>
         </el-table-column>
-        <el-table-column label="存储 (用户配额/上限)" width="185">
+        <el-table-column label="存储 (已分配/上限)" width="185">
           <template #default="{ row }">
             <div>{{ gi(row.allocated_storage_gi) }} / {{ gi(row.storage_gi) }} GiB</div>
             <el-progress :percentage="pct(row.allocated_storage_gi, row.storage_gi)" :stroke-width="4" color="#059669" />
