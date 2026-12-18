@@ -1097,6 +1097,18 @@ func (d *DB) DeleteUserReserved(ctx context.Context, id int64) error {
 			return err
 		}
 	}
+	var lastAdminUnit string
+	err = tx.QueryRow(ctx, `SELECT un.name
+		FROM memberships m JOIN units un ON un.id=m.unit_id
+		WHERE m.user_id=$1 AND m.role='unit_admin'
+		  AND (SELECT count(*) FROM memberships m2 WHERE m2.unit_id=m.unit_id AND m2.role='unit_admin') <= 1
+		ORDER BY m.unit_id LIMIT 1`, id).Scan(&lastAdminUnit)
+	if err == nil {
+		return conflictErr(fmt.Sprintf("该用户是单位「%s」唯一/最后一名二级管理员，请先为该单位设置其他二级管理员后再删除", lastAdminUnit))
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
 	var envCount, personalStorageCount, unitStorageCount int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM environments WHERE user_id=$1`, id).Scan(&envCount); err != nil {
 		return err
