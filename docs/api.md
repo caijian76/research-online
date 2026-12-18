@@ -49,7 +49,7 @@
 | created_at | time | |
 | member_count, env_count | int | UnitView |
 | used_cpu_milli, used_mem_mi, used_storage_gi | int64 | UnitView，运行中用量（存储含共享存储） |
-| allocated_storage_gi | int64 | UnitView，分给成员的存储合计 |
+| allocated_storage_gi | int64 | UnitView，已分配存储额度（成员存储配额合计 + 单位共享存储容量） |
 
 ### Template
 
@@ -108,7 +108,7 @@
 
 ### 其他对象
 
-- **SharedStorage**：`id, user_id, unit_id, name, pvc_name, namespace, size_gi, pvc_status, created_at, username?, unit_name?`
+- **SharedStorage**：`id, user_id, unit_id, name, pvc_name, namespace, size_gi, scope(personal|unit), pvc_status, created_at, username?, display_name?, unit_name?`
 - **Snapshot**：`id, env_id, name, description, k8s_name, status(creating|ready|error), size_bytes, error?, created_at`
 - **CustomImage**：`id, name, description, repository, tag, image_ref, status(queued|preparing|building|verifying|ready|failed|retired|purged), base_image_ref, base_image_digest, architecture, manifest_digest, config_digest, layer_digest, compressed_size, uncompressed_size, source_snapshot_id, source_snapshot_name, source_env_id, source_env_name, source_env_namespace, source_env_pod_name, source_template_id, source_template_name, owner_unit_id?, owner_unit_name?, created_by, created_by_name, created_at, started_at?, finished_at?, build_job_namespace, build_job_name, build_pvc_name, error, retired_at?, retired_by_name?, purged_at?, purged_by_name?, template_refs, env_refs`
 - **SourceSnapshot**：`snapshot_id, snapshot_name, description, k8s_name, status, size_bytes, created_at, env_id, env_name, pod_name, pvc_name, namespace, unit_id, unit_name, user_id, username, template_id, template_name, image, rootpv, buildable, build_block_reason?, active_builds`
@@ -180,6 +180,7 @@
 - `unit_id` 可省略，服务端按成员关系确定所属单位。
 - `name` 留空时按「用户名-哈希」自动生成主机名；规格省略时取模板默认值。
 - `services` 省略表示全部启用；密码省略则随机生成（root 6–64 位、VNC 6–8 位、Coder/Jupyter ≤8 位字母数字）。
+- `shared_storage_id` 可为个人共享存储或本单位单位共享存储；单位共享存储仅其创建者可选择 `shared_read_only=false`，其他成员强制只读。
 - 响应 201 `EnvironmentView`（含 ssh/vnc/coder/jupyter 连接与密码）。
 
 ### 详情
@@ -265,11 +266,11 @@
 | `PATCH /api/shared-storages/{id}` | `{size_gi}`（只能扩容） | `SharedStorage` |
 | `DELETE /api/shared-storages/{id}` | — | `{message:"共享存储已删除"}` |
 | `GET /api/unit-shared-storages` | — | 当前用户所属单位的 `SharedStorage[]`（`scope=unit`） |
-| `POST /api/unit-shared-storages` | `{name, size_gi}`（仅二级管理员；占用单位存储配额） | 201 `SharedStorage` |
-| `PATCH /api/unit-shared-storages/{id}` | `{size_gi}`（仅创建者；只能扩容） | `SharedStorage` |
+| `POST /api/unit-shared-storages` | `{name, size_gi}`（仅二级管理员；占用单位未分配存储额度：单位上限 − 成员配额合计 − 已有单位共享存储，不可超分，不占用个人配额） | 201 `SharedStorage` |
+| `PATCH /api/unit-shared-storages/{id}` | `{size_gi}`（仅创建者；只能扩容；同样校验单位未分配存储额度） | `SharedStorage` |
 | `DELETE /api/unit-shared-storages/{id}` | —（仅创建者） | `{message:"共享存储已删除"}` |
 
-单位共享存储仅创建者可在环境中读写挂载，本单位其他成员只能只读挂载。
+单位共享存储仅创建者可在环境中读写挂载并扩容/删除，本单位其他成员只能只读挂载；环境创建/编辑时非创建者传入 `shared_read_only=false` 返回 400。
 
 ## 7. 单位内管理（平台管理员 / 该单位二级管理员）
 
@@ -288,7 +289,7 @@
 
 约束：
 
-- 成员配额不得超过单位上限；存储配额不可超分。
+- 成员配额不得超过单位上限；存储配额不可超分（成员存储配额合计 + 单位共享存储容量 ≤ 单位存储上限）。
 - 单位至少保留 1 名二级管理员。
 - 成员仍有环境或共享存储时不可移除。
 
