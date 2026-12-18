@@ -752,6 +752,21 @@ func (s *Server) handleUpdateEnvironment(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusBadRequest, "只能在环境停止后编辑")
 		return
 	}
+	token, ok := s.acquireEnvOperation(w, r, env, "editing")
+	if !ok {
+		return
+	}
+	defer s.releaseEnvOperation(env.ID, token)
+	fresh, err := s.db.GetEnvironment(r.Context(), env.ID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "环境不存在")
+		return
+	}
+	env = fresh
+	if env.DesiredState != "stopped" {
+		writeError(w, http.StatusBadRequest, "只能在环境停止后编辑")
+		return
+	}
 	var req struct {
 		Name            string `json:"name"`
 		CPUMilli        int64  `json:"cpu_milli"`
@@ -1142,11 +1157,45 @@ func (s *Server) getEnvForAction(w http.ResponseWriter, r *http.Request, u *mode
 	return env
 }
 
+func (s *Server) acquireEnvOperation(w http.ResponseWriter, r *http.Request, env *models.Environment, op string) (string, bool) {
+	token, err := s.db.AcquireEnvironmentOperation(r.Context(), env.ID, op)
+	if err != nil {
+		var ce *db.ConflictError
+		if errors.As(err, &ce) {
+			writeError(w, http.StatusConflict, ce.Message)
+			return "", false
+		}
+		if errors.Is(err, db.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "环境不存在")
+			return "", false
+		}
+		writeError(w, http.StatusInternalServerError, "获取环境操作锁失败: "+err.Error())
+		return "", false
+	}
+	return token, true
+}
+
+func (s *Server) releaseEnvOperation(envID int64, token string) {
+	if token == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := s.db.ReleaseEnvironmentOperation(ctx, envID, token); err != nil {
+		log.Printf("release env operation %d: %v", envID, err)
+	}
+}
+
 func (s *Server) handleStopEnvironment(w http.ResponseWriter, r *http.Request, u *models.User) {
 	env := s.getEnvForAction(w, r, u)
 	if env == nil {
 		return
 	}
+	token, ok := s.acquireEnvOperation(w, r, env, "stopping")
+	if !ok {
+		return
+	}
+	defer s.releaseEnvOperation(env.ID, token)
 	if err := s.kube.StopEnvironment(r.Context(), env); err != nil {
 		writeError(w, http.StatusInternalServerError, "停止环境失败: "+err.Error())
 		return
@@ -1155,7 +1204,12 @@ func (s *Server) handleStopEnvironment(w http.ResponseWriter, r *http.Request, u
 	if !env.RootPV {
 		stopMsg = "环境已停止，临时环境数据不保留。"
 	}
-	if err := s.db.MarkEnvironmentStopped(r.Context(), env.ID, stopMsg); err != nil {
+	if err := s.db.MarkEnvironmentStopped(r.Context(), env.ID, token, stopMsg); err != nil {
+		var ce *db.ConflictError
+		if errors.As(err, &ce) {
+			writeError(w, http.StatusConflict, ce.Message)
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "更新环境停止状态失败: "+err.Error())
 		return
 	}
@@ -1171,6 +1225,11 @@ func (s *Server) handleStartEnvironment(w http.ResponseWriter, r *http.Request, 
 	if env == nil {
 		return
 	}
+	token, ok := s.acquireEnvOperation(w, r, env, "starting")
+	if !ok {
+		return
+	}
+	defer s.releaseEnvOperation(env.ID, token)
 	reservedEnv, reserved, err := s.db.ReserveEnvironmentStart(r.Context(), env.ID)
 	if err != nil {
 		var qe *db.QuotaError
@@ -1184,7 +1243,7 @@ func (s *Server) handleStartEnvironment(w http.ResponseWriter, r *http.Request, 
 	env = reservedEnv
 	if err := s.applyEphemeralStorage(r.Context(), env); err != nil {
 		if reserved {
-			_ = s.db.RollbackEnvironmentStart(r.Context(), env.ID)
+			_ = s.db.RollbackEnvironmentStart(r.Context(), env.ID, token)
 		}
 		writeError(w, http.StatusInternalServerError, "读取临时存储上限失败: "+err.Error())
 		return
@@ -1199,14 +1258,19 @@ func (s *Server) handleStartEnvironment(w http.ResponseWriter, r *http.Request, 
 	jupyterPass, _ := s.auth.Decrypt(env.JupyterPasswordEnc)
 	if err := s.kube.EnsureServicesAndPod(r.Context(), env, sshPass, vncPass, coderPass, jupyterPass); err != nil {
 		if reserved {
-			if rbErr := s.db.RollbackEnvironmentStart(r.Context(), env.ID); rbErr != nil {
+			if rbErr := s.db.RollbackEnvironmentStart(r.Context(), env.ID, token); rbErr != nil {
 				log.Printf("rollback start reservation %d: %v", env.ID, rbErr)
 			}
 		}
 		writeError(w, http.StatusInternalServerError, "启动环境失败: "+err.Error())
 		return
 	}
-	if err := s.db.ConfirmEnvironmentStarted(r.Context(), env.ID, "环境启动中"); err != nil {
+	if err := s.db.ConfirmEnvironmentStarted(r.Context(), env.ID, token, "环境启动中"); err != nil {
+		var ce *db.ConflictError
+		if errors.As(err, &ce) {
+			writeError(w, http.StatusConflict, ce.Message)
+			return
+		}
 		log.Printf("confirm environment started %d: %v", env.ID, err)
 	}
 	if err := s.db.UpdateEnvNodePorts(r.Context(), env.ID, env.NodePortSSH, env.NodePortVNC, env.NodePortCoder, env.NodePortJupyter); err != nil {
@@ -1219,63 +1283,9 @@ func (s *Server) handleStartEnvironment(w http.ResponseWriter, r *http.Request, 
 	writeJSON(w, http.StatusOK, s.envView(r, env, true))
 }
 
-func (s *Server) handleRestartEnvironment(w http.ResponseWriter, r *http.Request, u *models.User) {
-	env := s.getEnvForAction(w, r, u)
-	if env == nil {
-		return
-	}
-	reservedEnv, reserved, err := s.db.ReserveEnvironmentStart(r.Context(), env.ID)
-	if err != nil {
-		var qe *db.QuotaError
-		if errors.As(err, &qe) {
-			writeError(w, http.StatusBadRequest, qe.Message)
-			return
-		}
-		writeError(w, http.StatusInternalServerError, "校验启动配额失败: "+err.Error())
-		return
-	}
-	env = reservedEnv
-	if err := s.applyEphemeralStorage(r.Context(), env); err != nil {
-		if reserved {
-			_ = s.db.RollbackEnvironmentStart(r.Context(), env.ID)
-		}
-		writeError(w, http.StatusInternalServerError, "读取临时存储上限失败: "+err.Error())
-		return
-	}
-	sshPass, _ := s.auth.Decrypt(env.SSHPasswordEnc)
-	vncPass := ""
-	if env.Graphical {
-		vncPass, _ = s.auth.Decrypt(env.VNCPasswordEnc)
-		vncPass = effectiveVNCPassword(vncPass)
-	}
-	coderPass, _ := s.auth.Decrypt(env.CoderPasswordEnc)
-	jupyterPass, _ := s.auth.Decrypt(env.JupyterPasswordEnc)
-	ctx, cancel := ctxWithTimeout(r, 40*time.Second)
-	defer cancel()
-	if err := s.kube.RestartEnvironment(ctx, env, sshPass, vncPass, coderPass, jupyterPass); err != nil {
-		if reserved {
-			if rbErr := s.db.RollbackEnvironmentStart(r.Context(), env.ID); rbErr != nil {
-				log.Printf("rollback restart reservation %d: %v", env.ID, rbErr)
-			}
-		}
-		_ = s.db.UpdateEnvStatus(r.Context(), env.ID, "error", "重启失败: "+err.Error())
-		writeError(w, http.StatusInternalServerError, "重启环境失败: "+err.Error())
-		return
-	}
-	if err := s.db.ConfirmEnvironmentStarted(r.Context(), env.ID, "环境启动中"); err != nil {
-		log.Printf("confirm environment restarted %d: %v", env.ID, err)
-	}
-	_ = s.db.UpdateEnvNodePorts(r.Context(), env.ID, env.NodePortSSH, env.NodePortVNC, env.NodePortCoder, env.NodePortJupyter)
-	status, msg := s.kube.PodState(r.Context(), env)
-	_ = s.db.UpdateEnvStatus(r.Context(), env.ID, status, msg)
-	env.Status, env.StatusMessage = status, msg
-	s.db.Audit(r.Context(), u.ID, u.Username, "restart_environment", env.Name, env.Namespace+"/"+env.PodName)
-	writeJSON(w, http.StatusOK, s.envView(r, env, true))
-}
-
 // applyEphemeralStorage loads the platform-wide ephemeral-storage cap for
 // non-persistent environments. Pod resource limits cannot be edited in place,
-// so the value is applied on every start/restart.
+// so the value is applied on every start.
 func (s *Server) applyEphemeralStorage(ctx context.Context, env *models.Environment) error {
 	if env.RootPV {
 		return nil
@@ -1296,6 +1306,11 @@ func (s *Server) handleDeleteEnvironment(w http.ResponseWriter, r *http.Request,
 	if env == nil {
 		return
 	}
+	token, ok := s.acquireEnvOperation(w, r, env, "deleting")
+	if !ok {
+		return
+	}
+	defer s.releaseEnvOperation(env.ID, token)
 	if n, err := s.db.CountActiveBuildsByEnv(r.Context(), env.ID); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1311,7 +1326,12 @@ func (s *Server) handleDeleteEnvironment(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusInternalServerError, "删除环境资源失败: "+err.Error())
 		return
 	}
-	if err := s.db.DeleteEnvironmentReserved(r.Context(), env.ID); err != nil {
+	if err := s.db.DeleteEnvironmentReservedByToken(r.Context(), env.ID, token); err != nil {
+		var ce *db.ConflictError
+		if errors.As(err, &ce) {
+			writeError(w, http.StatusConflict, ce.Message)
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

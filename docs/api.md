@@ -223,7 +223,6 @@
 |---|---|---|
 | `POST /api/environments/{id}/stop` | — | `EnvironmentView`（status=stopped） |
 | `POST /api/environments/{id}/start` | — | `EnvironmentView` |
-| `POST /api/environments/{id}/restart` | — | `EnvironmentView`（40s 超时） |
 | `DELETE /api/environments/{id}` | — | `{message:"环境已删除"}` |
 
 ### 连接

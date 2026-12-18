@@ -103,7 +103,6 @@ const actionLabels = {
   update_environment: '编辑环境',
   start_environment: '启动环境',
   stop_environment: '停止环境',
-  restart_environment: '重启环境',
   delete_environment: '删除环境',
   create_snapshot: '创建快照',
   delete_snapshot: '删除快照',

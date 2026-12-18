@@ -61,6 +61,7 @@ func main() {
 	defer close(informerStop)
 	reconcileCtx, reconcileCancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	reconcileUnitNamespaces(reconcileCtx, database, kc)
+	reconcileOrphanEnvironments(reconcileCtx, database, kc)
 	reconcileCancel()
 	am, err := auth.New(cfg.JWTSecret, cfg.SecretKey)
 	if err != nil {
@@ -69,7 +70,7 @@ func main() {
 
 	server := api.New(database, kc, am, cfg, version)
 	server.StartImageWorker(informerStop)
-	// Pod 状态变化（环境启停/重启等）由 informer 捕获后，广播 environments 信号，
+	// Pod 状态变化（环境启停等）由 informer 捕获后，广播 environments 信号，
 	// 前端据此实时刷新，替代原来的 10 秒轮询。
 	kc.SetPodChangeHandler(func() { server.Broadcast("environments", "env", "overview") })
 	srv := &http.Server{
@@ -92,6 +93,29 @@ func main() {
 	defer shutdownCancel()
 	_ = srv.Shutdown(shutdownCtx)
 	log.Printf("bye")
+}
+
+func reconcileOrphanEnvironments(parent context.Context, database *db.DB, kc *kube.Client) {
+	list, err := database.ListEnvironments(parent, 0, 0)
+	if err != nil {
+		log.Printf("reconcile orphan environments: list environments: %v", err)
+		return
+	}
+	existing := map[string]map[string]bool{}
+	for _, e := range list {
+		if existing[e.Namespace] == nil {
+			existing[e.Namespace] = map[string]bool{}
+		}
+		existing[e.Namespace][e.PodName] = true
+	}
+	deleted, err := kc.CleanupOrphanEnvironmentResources(parent, existing)
+	if err != nil {
+		log.Printf("reconcile orphan environments: %v (deleted=%d)", err, deleted)
+		return
+	}
+	if deleted > 0 {
+		log.Printf("reconciled orphan environment resources: %d deleted", deleted)
+	}
 }
 
 func reconcileUnitNamespaces(parent context.Context, database *db.DB, kc *kube.Client) {

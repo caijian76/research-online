@@ -86,7 +86,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/environments/{id}", s.withAuth(s.handleDeleteEnvironment))
 	mux.HandleFunc("POST /api/environments/{id}/stop", s.withAuth(s.handleStopEnvironment))
 	mux.HandleFunc("POST /api/environments/{id}/start", s.withAuth(s.handleStartEnvironment))
-	mux.HandleFunc("POST /api/environments/{id}/restart", s.withAuth(s.handleRestartEnvironment))
 	mux.HandleFunc("GET /api/environments/{id}/webssh", s.handleWebSSH)
 	mux.HandleFunc("POST /api/environments/{id}/proxy-session/{kind}", s.withAuth(s.handleProxySession))
 	mux.HandleFunc("/api/environments/{id}/vnc/", s.handleEnvProxy("vnc"))
@@ -201,7 +200,7 @@ func scopesForWrite(method, path string) []string {
 			return []string{"ports", "env"}
 		case strings.Contains(path, "/snapshots"):
 			return []string{"snapshots"}
-		default: // 环境增删改、启停重启
+		default: // 环境增删改、启停
 			return []string{"environments", "overview", "env"}
 		}
 	}

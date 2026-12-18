@@ -2,8 +2,11 @@ package db
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/crypto/bcrypt"
@@ -331,6 +334,79 @@ func validateSharedStorageForEnvTx(ctx context.Context, tx pgx.Tx, storageID, un
 	return nil
 }
 
+const envOperationTTL = 10 * time.Minute
+
+// AcquireEnvironmentOperation 在单位锁事务内获取环境级操作租约，覆盖 DB 预留与后续 K8s 操作。
+func (d *DB) AcquireEnvironmentOperation(ctx context.Context, envID int64, op string) (string, error) {
+	tx, err := d.pool.Begin(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback(ctx)
+	var unitID int64
+	if err := tx.QueryRow(ctx, `SELECT unit_id FROM environments WHERE id=$1`, envID).Scan(&unitID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", ErrNotFound
+		}
+		return "", err
+	}
+	if _, err := lockUnitQuota(ctx, tx, unitID); err != nil {
+		return "", err
+	}
+	var currentOp, currentToken string
+	var startedAt *time.Time
+	if err := tx.QueryRow(ctx, `SELECT operation,operation_token,operation_started_at FROM environments WHERE id=$1 FOR UPDATE`, envID).
+		Scan(&currentOp, &currentToken, &startedAt); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", ErrNotFound
+		}
+		return "", err
+	}
+	if currentOp != "" && startedAt != nil && time.Since(*startedAt) < envOperationTTL {
+		return "", conflictErr("环境正在执行其他操作，请稍后重试")
+	}
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	token := hex.EncodeToString(buf)
+	if _, err := tx.Exec(ctx, `UPDATE environments SET operation=$2,operation_token=$3,operation_started_at=now(),updated_at=now() WHERE id=$1`,
+		envID, op, token); err != nil {
+		return "", err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+// ReleaseEnvironmentOperation 释放环境级操作租约。
+func (d *DB) ReleaseEnvironmentOperation(ctx context.Context, envID int64, token string) error {
+	if token == "" {
+		return nil
+	}
+	tx, err := d.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var unitID int64
+	if err := tx.QueryRow(ctx, `SELECT unit_id FROM environments WHERE id=$1`, envID).Scan(&unitID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	if _, err := lockUnitQuota(ctx, tx, unitID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE environments SET operation='',operation_token='',operation_started_at=NULL,updated_at=now()
+		WHERE id=$1 AND operation_token=$2`, envID, token); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 // ReserveEnvironment 在单位行锁事务内重新校验配额并写入环境记录。
 func (d *DB) ReserveEnvironment(ctx context.Context, e *models.Environment) (*models.Environment, error) {
 	tx, err := d.pool.Begin(ctx)
@@ -458,8 +534,8 @@ func (d *DB) ReserveEnvironmentStart(ctx context.Context, envID int64) (*models.
 	return loaded, true, err
 }
 
-// ConfirmEnvironmentStarted 在 K8s 启动成功后锁定单位并确认启动状态。
-func (d *DB) ConfirmEnvironmentStarted(ctx context.Context, envID int64, message string) error {
+// ConfirmEnvironmentStarted 在 K8s 启动成功后锁定单位并按操作 token 确认启动状态。
+func (d *DB) ConfirmEnvironmentStarted(ctx context.Context, envID int64, token, message string) error {
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -472,14 +548,19 @@ func (d *DB) ConfirmEnvironmentStarted(ctx context.Context, envID int64, message
 	if _, err := lockUnitQuota(ctx, tx, unitID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE environments SET desired_state='running',status='starting',status_message=$2,updated_at=now() WHERE id=$1`, envID, message); err != nil {
+	tag, err := tx.Exec(ctx, `UPDATE environments SET desired_state='running',status='starting',status_message=$2,updated_at=now()
+		WHERE id=$1 AND operation_token=$3`, envID, message, token)
+	if err != nil {
 		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return conflictErr("环境操作已失效，请重试")
 	}
 	return tx.Commit(ctx)
 }
 
-// RollbackEnvironmentStart 在 K8s 启动失败时回滚启动预留；若已有并发请求确认启动成功则不覆盖。
-func (d *DB) RollbackEnvironmentStart(ctx context.Context, envID int64) error {
+// RollbackEnvironmentStart 在 K8s 启动失败时按操作 token 回滚启动预留。
+func (d *DB) RollbackEnvironmentStart(ctx context.Context, envID int64, token string) error {
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -496,7 +577,8 @@ func (d *DB) RollbackEnvironmentStart(ctx context.Context, envID int64) error {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE environments SET desired_state='stopped',updated_at=now()
-		WHERE id=$1 AND desired_state='running' AND status NOT IN ('starting','running')`, envID); err != nil {
+		WHERE id=$1 AND operation_token=$2 AND desired_state='running' AND status NOT IN ('starting','running')`,
+		envID, token); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -522,8 +604,8 @@ func (d *DB) ReleaseEnvironmentCompute(ctx context.Context, envID int64) error {
 	return tx.Commit(ctx)
 }
 
-// MarkEnvironmentStopped 在 K8s 停止成功后于单位锁事务中释放运行配额并更新状态。
-func (d *DB) MarkEnvironmentStopped(ctx context.Context, envID int64, statusMessage string) error {
+// MarkEnvironmentStopped 在 K8s 停止成功后于单位锁事务中按操作 token 释放运行配额并更新状态。
+func (d *DB) MarkEnvironmentStopped(ctx context.Context, envID int64, token, statusMessage string) error {
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -536,8 +618,13 @@ func (d *DB) MarkEnvironmentStopped(ctx context.Context, envID int64, statusMess
 	if _, err := lockUnitQuota(ctx, tx, unitID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE environments SET desired_state='stopped',status='stopped',status_message=$2,updated_at=now() WHERE id=$1`, envID, statusMessage); err != nil {
+	tag, err := tx.Exec(ctx, `UPDATE environments SET desired_state='stopped',status='stopped',status_message=$2,updated_at=now()
+		WHERE id=$1 AND operation_token=$3`, envID, statusMessage, token)
+	if err != nil {
 		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return conflictErr("环境操作已失效，请重试")
 	}
 	return tx.Commit(ctx)
 }
@@ -561,6 +648,33 @@ func (d *DB) DeleteEnvironmentReserved(ctx context.Context, envID int64) error {
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM environments WHERE id=$1`, envID); err != nil {
 		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// DeleteEnvironmentReservedByToken 仅在持有删除操作租约时删除环境记录并释放配额。
+func (d *DB) DeleteEnvironmentReservedByToken(ctx context.Context, envID int64, token string) error {
+	tx, err := d.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var unitID int64
+	if err := tx.QueryRow(ctx, `SELECT unit_id FROM environments WHERE id=$1`, envID).Scan(&unitID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	if _, err := lockUnitQuota(ctx, tx, unitID); err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `DELETE FROM environments WHERE id=$1 AND operation_token=$2`, envID, token)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return conflictErr("环境操作已失效，请重试")
 	}
 	return tx.Commit(ctx)
 }

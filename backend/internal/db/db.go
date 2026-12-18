@@ -160,6 +160,9 @@ CREATE TABLE IF NOT EXISTS environments (
 	desired_state TEXT NOT NULL DEFAULT 'running',
 	status TEXT NOT NULL DEFAULT 'creating',
 	status_message TEXT NOT NULL DEFAULT '',
+	operation TEXT NOT NULL DEFAULT '',
+	operation_token TEXT NOT NULL DEFAULT '',
+	operation_started_at TIMESTAMPTZ,
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 	updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -328,6 +331,9 @@ func (d *DB) Migrate(ctx context.Context) error {
 		`ALTER TABLE settings ADD COLUMN IF NOT EXISTS ephemeral_storage_mi BIGINT NOT NULL DEFAULT 500`,
 		`ALTER TABLE settings ADD COLUMN IF NOT EXISTS allow_ephemeral BOOLEAN NOT NULL DEFAULT TRUE`,
 		`ALTER TABLE environments ADD COLUMN IF NOT EXISTS image_pinned TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE environments ADD COLUMN IF NOT EXISTS operation TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE environments ADD COLUMN IF NOT EXISTS operation_token TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE environments ADD COLUMN IF NOT EXISTS operation_started_at TIMESTAMPTZ`,
 		`ALTER TABLE shared_storages ADD COLUMN IF NOT EXISTS scope TEXT NOT NULL DEFAULT 'personal'`,
 		`DROP INDEX IF EXISTS idx_shared_storage_user_name`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_shared_storage_user_name ON shared_storages(user_id, lower(name)) WHERE scope='personal'`,

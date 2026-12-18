@@ -67,7 +67,7 @@ type Client struct {
 }
 
 // SetPodChangeHandler 设置 Pod 状态变更回调。上层据此广播 environments 信号，
-// 让前端在环境启停/重启导致 Pod 状态变化时实时刷新，无需轮询。
+// 让前端在环境启停导致 Pod 状态变化时实时刷新，无需轮询。
 func (c *Client) SetPodChangeHandler(fn func()) {
 	c.changeMu.Lock()
 	defer c.changeMu.Unlock()
@@ -154,6 +154,68 @@ func New(storageClass, sharedStorageClass, publicHost, unitNSPrefix string) (*Cl
 
 // StartInformers 启动共享 informer 并等待初始缓存同步完成。
 // 必须在对外提供 HTTP 服务前调用，否则启动瞬间 lister 为空会导致状态误判。
+func (c *Client) CleanupOrphanEnvironmentResources(ctx context.Context, existing map[string]map[string]bool) (int, error) {
+	selector := PlatformLabel + "=true"
+	deleted := 0
+	var errs []string
+	orphan := func(ns string, labels map[string]string) bool {
+		name := labels[EnvLabel]
+		if name == "" {
+			return false
+		}
+		return !existing[ns][name]
+	}
+	if pods, err := c.cs.CoreV1().Pods("").List(ctx, metav1.ListOptions{LabelSelector: selector}); err != nil {
+		errs = append(errs, "list pods: "+err.Error())
+	} else {
+		for i := range pods.Items {
+			pod := &pods.Items[i]
+			if !orphan(pod.Namespace, pod.Labels) {
+				continue
+			}
+			if err := c.cs.CoreV1().Pods(pod.Namespace).Delete(ctx, pod.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+				errs = append(errs, "delete pod "+pod.Namespace+"/"+pod.Name+": "+err.Error())
+			} else {
+				deleted++
+			}
+		}
+	}
+	if svcs, err := c.cs.CoreV1().Services("").List(ctx, metav1.ListOptions{LabelSelector: selector}); err != nil {
+		errs = append(errs, "list services: "+err.Error())
+	} else {
+		for i := range svcs.Items {
+			svc := &svcs.Items[i]
+			if !orphan(svc.Namespace, svc.Labels) {
+				continue
+			}
+			if err := c.cs.CoreV1().Services(svc.Namespace).Delete(ctx, svc.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+				errs = append(errs, "delete service "+svc.Namespace+"/"+svc.Name+": "+err.Error())
+			} else {
+				deleted++
+			}
+		}
+	}
+	if pvcs, err := c.cs.CoreV1().PersistentVolumeClaims("").List(ctx, metav1.ListOptions{LabelSelector: selector}); err != nil {
+		errs = append(errs, "list pvcs: "+err.Error())
+	} else {
+		for i := range pvcs.Items {
+			pvc := &pvcs.Items[i]
+			if pvc.Labels[SharedStorageLabel] == "true" || !orphan(pvc.Namespace, pvc.Labels) {
+				continue
+			}
+			if err := c.cs.CoreV1().PersistentVolumeClaims(pvc.Namespace).Delete(ctx, pvc.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+				errs = append(errs, "delete pvc "+pvc.Namespace+"/"+pvc.Name+": "+err.Error())
+			} else {
+				deleted++
+			}
+		}
+	}
+	if len(errs) > 0 {
+		return deleted, errors.New(strings.Join(errs, "; "))
+	}
+	return deleted, nil
+}
+
 func (c *Client) StartInformers(stopCh <-chan struct{}) error {
 	// 订阅 Pod 变更用于向前端推送状态刷新信号。初始 list 会产生大量 Add 事件，
 	// 故先由 changeSynced 门控屏蔽，等初始同步完成后再放开。
@@ -943,40 +1005,35 @@ func (c *Client) DeleteService(ctx context.Context, namespace, name string) erro
 	return err
 }
 
-// RestartEnvironment force-deletes the pod, waits for it to disappear and recreates it.
-func (c *Client) RestartEnvironment(ctx context.Context, e *models.Environment, sshPassword, vncPassword, coderPassword, jupyterPassword string) error {
-	grace := int64(0)
-	err := c.cs.CoreV1().Pods(e.Namespace).Delete(ctx, e.PodName, metav1.DeleteOptions{GracePeriodSeconds: &grace})
-	if err != nil && !apierrors.IsNotFound(err) {
-		return err
-	}
-	deadline := time.Now().Add(25 * time.Second)
-	for {
-		_, getErr := c.podFromCache(e.Namespace, e.PodName)
-		if apierrors.IsNotFound(getErr) {
-			break
-		}
-		if getErr != nil && !apierrors.IsNotFound(getErr) {
-			return getErr
-		}
-		if time.Now().After(deadline) {
-			return errors.New("等待旧 Pod 释放超时")
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(400 * time.Millisecond):
-		}
-	}
-	// Give the RootPV single-writer lease a moment to be released.
-	time.Sleep(2 * time.Second)
-	return c.EnsureServicesAndPod(ctx, e, sshPassword, vncPassword, coderPassword, jupyterPassword)
-}
-
+// DeleteEnvironmentResources 删除环境 Pod 并等待其退出后再清理 Service 与 PVC。
 func (c *Client) DeleteEnvironmentResources(ctx context.Context, e *models.Environment) error {
 	var errs []string
 	if err := c.cs.CoreV1().Pods(e.Namespace).Delete(ctx, e.PodName, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 		errs = append(errs, "pod: "+err.Error())
+	} else if err == nil {
+		deadline := time.Now().Add(30 * time.Second)
+		for {
+			_, getErr := c.cs.CoreV1().Pods(e.Namespace).Get(ctx, e.PodName, metav1.GetOptions{})
+			if apierrors.IsNotFound(getErr) {
+				break
+			}
+			if getErr != nil {
+				errs = append(errs, "wait pod: "+getErr.Error())
+				break
+			}
+			if time.Now().After(deadline) {
+				errs = append(errs, "wait pod: 等待环境 Pod 退出超时")
+				break
+			}
+			select {
+			case <-ctx.Done():
+				errs = append(errs, "wait pod: "+ctx.Err().Error())
+			case <-time.After(300 * time.Millisecond):
+			}
+			if ctx.Err() != nil {
+				break
+			}
+		}
 	}
 	// headless Service 与主机名同名；其余平台 Service 使用 svc-<主机名>-<kind>。
 	for _, name := range []string{
@@ -1428,7 +1485,7 @@ func (c *Client) PodState(ctx context.Context, e *models.Environment) (string, s
 // SyncNodeInfo refreshes environment status from the cluster.
 func (c *Client) SyncEnvironment(ctx context.Context, e *models.Environment) (string, string) {
 	status, msg := c.PodState(ctx, e)
-	// 兼容未重启的存量环境：重启前其 SSH Service 可能仍为 NodePort。
+	// 兼容未重新启动的存量环境：其 SSH Service 可能仍为 NodePort。
 	if e.NodePortSSH == 0 {
 		if svc, err := c.cs.CoreV1().Services(e.Namespace).Get(ctx, SSHServiceName(e.PodName), metav1.GetOptions{}); err == nil {
 			for _, p := range svc.Spec.Ports {

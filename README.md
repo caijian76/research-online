@@ -24,7 +24,7 @@
 - **容器模板管理**
   - 配置镜像、默认 CPU/内存/存储、SSH 容器端口、noVNC 容器端口、Coder Server 端口（默认 6063）、Jupyter 端口（默认 8888）、是否 RootPV、是否启用，以及是否允许开启 Coder Server / Jupyter。
 - **科研环境**
-  - 支持启动、停止、重启、删除；RootPV 环境删除重建后数据保留。
+  - 支持启动、停止、删除；RootPV 环境删除重建后数据保留。
   - root 密码 / VNC 密码留空时自动生成（root 14 位、VNC 8 位）；Coder Server / Jupyter 密码留空时自动生成 8 位字母数字。
   - 可选"开启图形化界面"：开启时容器启动 `sshd,vnc,websockify` 并提供 noVNC；关闭时仅启动 `sshd`。
   - 可按模板能力开启 Coder Server（`codeserver`）与 Jupyter（`jupyter`），通过平台内部转发访问，并注入 `CODESERVER_PW` / `JUPYTER_PW`；Jupyter 额外注入 `JUPYTER_BASE_URL`。Coder 前端使用相对路径，现有镜像无需额外配置。
@@ -325,7 +325,7 @@ kubectl -n research-system rollout restart deployment/research-platform
 - 平台管理员创建单位时，单位额度不能超过平台总资源减去已分配给其他单位的额度。
 - 二级管理员只能管理自己所属单位；平台用户管理页会以只读方式显示用户所属二级单位。
 - 二级管理员的「工作台」和「科研环境」只展示其个人环境与个人配额；单位内的全部成员、环境与资源使用情况统一在「单位管理」中查看。
-- 平台管理员的「科研环境」位于侧边栏「平台管理」分组，展示平台内全部环境，仅可查看、启动、停止、重启、编辑与删除；平台管理员不能新建环境，新建请由二级单位成员操作（后端同样拒绝平台管理员创建请求）。
+- 平台管理员的「科研环境」位于侧边栏「平台管理」分组，展示平台内全部环境，仅可查看、启动、停止、编辑与删除；平台管理员不能新建环境，新建请由二级单位成员操作（后端同样拒绝平台管理员创建请求）。
 - 环境只能创建在用户所属单位的命名空间内。
 
 ### 资源额度口径
@@ -337,7 +337,7 @@ kubectl -n research-system rollout restart deployment/research-platform
 - **成员额度**：
   - 单个环境的 CPU / 内存请求不能超过该成员的 CPU / 内存上限；
   - 该成员全部环境的存储配置与个人共享存储合计不能超过其存储上限（创建时校验，包含已停止环境）；
-  - 该成员所有运行中环境的 CPU / 内存请求合计不能超过其上限（仅在启动/重启时校验）；
+  - 该成员所有运行中环境的 CPU / 内存请求合计不能超过其上限（仅在启动时校验）；
   - 新增或调整成员存储配额时，其余成员存储配额、本次配额与单位共享存储容量之和不能超过单位存储上限。
 - 因此成员可以创建多个环境，只要每个环境的 CPU/内存不超过个人上限、全部环境存储合计不超过个人存储上限即可（例如配额 2C4G/10G 可创建 5 个 2C4G/2G 环境）；同一时刻只能运行其中资源之和不超过个人与单位额度的部分。新建环境默认不启动，启动时才校验运行中 CPU/内存额度。单位存储上限不能调整到低于成员存储配额合计、单位共享存储容量或环境实际存储总量；个人或单位 CPU/内存下限不能调整到低于当前运行中用量。
 
@@ -376,8 +376,7 @@ kubectl -n research-system rollout restart deployment/research-platform
 | 编辑 | 仅停止状态可用；更新名称/规格/密码/图形化/大SHM/共享存储挂载，存储只增不减并扩容 PVC |
 | 停止 | 删除 Pod（保留数据库记录、Service 与 RootPV PVC） |
 | 启动 | 确保 Pod/Service 存在，复用已有 PVC，并完成待处理的文件系统扩容 |
-| 重启 | 删除并重建 Pod，等待 RootPV 租约释放后重新创建 |
-| 删除 | 删除 Pod/Service/PVC 与数据库记录（RootPV 数据不可恢复） |
+| 删除 | 等待 Pod 退出后删除 Service/PVC 与数据库记录（RootPV 数据不可恢复） |
 
 ---
 
@@ -486,7 +485,7 @@ kubectl -n research-system exec deploy/postgres -- \
 |---|---|
 | 认证 | `POST /auth/login`、`GET /me`、`POST /me/password` |
 | 模板 | `GET /templates` |
-| 环境 | `GET/POST /environments`、`GET/DELETE /environments/{id}`、`POST /environments/{id}/stop|start|restart`、`GET /environments/{id}/webssh` |
+| 环境 | `GET/POST /environments`、`GET/DELETE /environments/{id}`、`POST /environments/{id}/stop|start`、`GET /environments/{id}/webssh` |
 | 单位 | `GET /units/{id}`、`GET/POST /units/{id}/members`、`PATCH/DELETE /units/{id}/members/{uid}`、`GET /units/{id}/environments` |
 | 平台管理 | `GET /admin/overview`、`GET/PUT /admin/settings`、`GET/POST /admin/units`、`PATCH/DELETE /admin/units/{id}`、`GET/POST /admin/users`、`PATCH/DELETE /admin/users/{id}`、`GET/POST /admin/templates`、`PATCH/DELETE /admin/templates/{id}`、`GET /admin/environments`、`GET /admin/audit-logs`、`DELETE /admin/audit-logs?days=7` |
 | 快照 | `GET/POST /environments/{id}/snapshots`、`DELETE /environments/{id}/snapshots/{sid}`、`POST /environments/{id}/snapshots/{sid}/restore` |
