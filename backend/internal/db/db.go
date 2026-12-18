@@ -197,10 +197,10 @@ CREATE TABLE IF NOT EXISTS shared_storages (
 	pvc_name TEXT NOT NULL,
 	namespace TEXT NOT NULL,
 	size_gi BIGINT NOT NULL,
+	scope TEXT NOT NULL DEFAULT 'personal',
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_shared_storage_unit ON shared_storages(unit_id);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_shared_storage_user_name ON shared_storages(user_id, lower(name));
 CREATE UNIQUE INDEX IF NOT EXISTS idx_shared_storage_pvc ON shared_storages(namespace, pvc_name);
 CREATE TABLE IF NOT EXISTS snapshots (
 	id BIGSERIAL PRIMARY KEY,
@@ -328,6 +328,10 @@ func (d *DB) Migrate(ctx context.Context) error {
 		`ALTER TABLE settings ADD COLUMN IF NOT EXISTS ephemeral_storage_mi BIGINT NOT NULL DEFAULT 500`,
 		`ALTER TABLE settings ADD COLUMN IF NOT EXISTS allow_ephemeral BOOLEAN NOT NULL DEFAULT TRUE`,
 		`ALTER TABLE environments ADD COLUMN IF NOT EXISTS image_pinned TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE shared_storages ADD COLUMN IF NOT EXISTS scope TEXT NOT NULL DEFAULT 'personal'`,
+		`DROP INDEX IF EXISTS idx_shared_storage_user_name`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_shared_storage_user_name ON shared_storages(user_id, lower(name)) WHERE scope='personal'`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_shared_storage_unit_name ON shared_storages(unit_id, lower(name)) WHERE scope='unit'`,
 		`ALTER TABLE environments ADD COLUMN IF NOT EXISTS shared_storage_id BIGINT NOT NULL DEFAULT 0`,
 		`ALTER TABLE environments ADD COLUMN IF NOT EXISTS shared_pvc_name TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE environments ADD COLUMN IF NOT EXISTS shared_mount_path TEXT NOT NULL DEFAULT ''`,
@@ -712,7 +716,7 @@ func (d *DB) ListMembers(ctx context.Context, unitID int64) ([]models.Membership
 		COALESCE((SELECT sum(e.cpu_milli) FROM environments e WHERE e.unit_id=m.unit_id AND e.user_id=m.user_id AND e.desired_state='running'),0),
 		COALESCE((SELECT sum(e.mem_mi) FROM environments e WHERE e.unit_id=m.unit_id AND e.user_id=m.user_id AND e.desired_state='running'),0),
 		COALESCE((SELECT sum(e.storage_gi) FROM environments e WHERE e.unit_id=m.unit_id AND e.user_id=m.user_id),0)
-			+COALESCE((SELECT sum(s.size_gi) FROM shared_storages s WHERE s.unit_id=m.unit_id AND s.user_id=m.user_id),0),
+			+COALESCE((SELECT sum(s.size_gi) FROM shared_storages s WHERE s.unit_id=m.unit_id AND s.user_id=m.user_id AND s.scope='personal'),0),
 		(SELECT count(*) FROM environments e WHERE e.unit_id=m.unit_id AND e.user_id=m.user_id)
 		FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.unit_id=$1 ORDER BY m.id`, unitID)
 	if err != nil {
@@ -753,6 +757,13 @@ func (d *DB) SumMemberStorage(ctx context.Context, unitID, excludeUserID int64) 
 	return n, err
 }
 
+func (d *DB) SumUnitSharedStorage(ctx context.Context, unitID, excludeID int64) (int64, error) {
+	var n int64
+	err := d.pool.QueryRow(ctx, `SELECT COALESCE(sum(size_gi),0) FROM shared_storages
+		WHERE unit_id=$1 AND scope='unit' AND ($2=0 OR id<>$2)`, unitID, excludeID).Scan(&n)
+	return n, err
+}
+
 func (d *DB) UpsertMember(ctx context.Context, unitID, userID int64, role string, cpu, mem, storage int64) (*models.Membership, error) {
 	var m models.Membership
 	err := d.pool.QueryRow(ctx, `INSERT INTO memberships (unit_id,user_id,role,cpu_milli,mem_mi,storage_gi)
@@ -775,7 +786,7 @@ func (d *DB) ListUserMemberships(ctx context.Context, userID int64) ([]models.Me
 		COALESCE((SELECT sum(e.cpu_milli) FROM environments e WHERE e.unit_id=m.unit_id AND e.user_id=m.user_id AND e.desired_state='running'),0),
 		COALESCE((SELECT sum(e.mem_mi) FROM environments e WHERE e.unit_id=m.unit_id AND e.user_id=m.user_id AND e.desired_state='running'),0),
 		COALESCE((SELECT sum(e.storage_gi) FROM environments e WHERE e.unit_id=m.unit_id AND e.user_id=m.user_id),0)
-			+COALESCE((SELECT sum(s.size_gi) FROM shared_storages s WHERE s.unit_id=m.unit_id AND s.user_id=m.user_id),0),
+			+COALESCE((SELECT sum(s.size_gi) FROM shared_storages s WHERE s.unit_id=m.unit_id AND s.user_id=m.user_id AND s.scope='personal'),0),
 		(SELECT count(*) FROM environments e WHERE e.unit_id=m.unit_id AND e.user_id=m.user_id)
 		FROM memberships m JOIN units un ON un.id=m.unit_id WHERE m.user_id=$1 ORDER BY m.id`, userID)
 	if err != nil {
@@ -1401,11 +1412,11 @@ func (d *DB) ListAllEnvPorts(ctx context.Context) ([]models.EnvPort, error) {
 
 // ---------- shared storages ----------
 
-const sharedStorageCols = `id,user_id,unit_id,name,pvc_name,namespace,size_gi,created_at`
+const sharedStorageCols = `id,user_id,unit_id,name,pvc_name,namespace,size_gi,scope,created_at,COALESCE((SELECT username FROM users WHERE users.id=shared_storages.user_id),''),COALESCE((SELECT display_name FROM users WHERE users.id=shared_storages.user_id),'')`
 
 func scanSharedStorage(row pgx.Row) (*models.SharedStorage, error) {
 	var s models.SharedStorage
-	err := row.Scan(&s.ID, &s.UserID, &s.UnitID, &s.Name, &s.PVCName, &s.Namespace, &s.SizeGi, &s.CreatedAt)
+	err := row.Scan(&s.ID, &s.UserID, &s.UnitID, &s.Name, &s.PVCName, &s.Namespace, &s.SizeGi, &s.Scope, &s.CreatedAt, &s.Username, &s.DisplayName)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -1416,7 +1427,24 @@ func scanSharedStorage(row pgx.Row) (*models.SharedStorage, error) {
 }
 
 func (d *DB) ListSharedStoragesByUser(ctx context.Context, userID int64) ([]models.SharedStorage, error) {
-	rows, err := d.pool.Query(ctx, `SELECT `+sharedStorageCols+` FROM shared_storages WHERE user_id=$1 ORDER BY id DESC`, userID)
+	rows, err := d.pool.Query(ctx, `SELECT `+sharedStorageCols+` FROM shared_storages WHERE user_id=$1 AND scope='personal' ORDER BY id DESC`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []models.SharedStorage{}
+	for rows.Next() {
+		s, err := scanSharedStorage(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *s)
+	}
+	return out, rows.Err()
+}
+
+func (d *DB) ListUnitSharedStoragesByUnit(ctx context.Context, unitID int64) ([]models.SharedStorage, error) {
+	rows, err := d.pool.Query(ctx, `SELECT `+sharedStorageCols+` FROM shared_storages WHERE unit_id=$1 AND scope='unit' ORDER BY id DESC`, unitID)
 	if err != nil {
 		return nil, err
 	}
@@ -1437,9 +1465,9 @@ func (d *DB) GetSharedStorage(ctx context.Context, id int64) (*models.SharedStor
 }
 
 func (d *DB) CreateSharedStorage(ctx context.Context, s *models.SharedStorage) (*models.SharedStorage, error) {
-	return scanSharedStorage(d.pool.QueryRow(ctx, `INSERT INTO shared_storages (user_id,unit_id,name,pvc_name,namespace,size_gi)
-		VALUES ($1,$2,$3,$4,$5,$6) RETURNING `+sharedStorageCols,
-		s.UserID, s.UnitID, s.Name, s.PVCName, s.Namespace, s.SizeGi))
+	return scanSharedStorage(d.pool.QueryRow(ctx, `INSERT INTO shared_storages (user_id,unit_id,name,pvc_name,namespace,size_gi,scope)
+		VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING `+sharedStorageCols,
+		s.UserID, s.UnitID, s.Name, s.PVCName, s.Namespace, s.SizeGi, s.Scope))
 }
 
 func (d *DB) DeleteSharedStorageRow(ctx context.Context, id int64) error {
@@ -1454,7 +1482,13 @@ func (d *DB) UpdateSharedStorageSize(ctx context.Context, id, sizeGi int64) erro
 
 func (d *DB) SharedStorageNameExists(ctx context.Context, userID int64, name string) (bool, error) {
 	var exists bool
-	err := d.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM shared_storages WHERE user_id=$1 AND lower(name)=lower($2))`, userID, name).Scan(&exists)
+	err := d.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM shared_storages WHERE user_id=$1 AND scope='personal' AND lower(name)=lower($2))`, userID, name).Scan(&exists)
+	return exists, err
+}
+
+func (d *DB) UnitSharedStorageNameExists(ctx context.Context, unitID int64, name string) (bool, error) {
+	var exists bool
+	err := d.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM shared_storages WHERE unit_id=$1 AND scope='unit' AND lower(name)=lower($2))`, unitID, name).Scan(&exists)
 	return exists, err
 }
 
@@ -1598,7 +1632,7 @@ func (d *DB) UsageByUser(ctx context.Context, unitID, userID int64) (models.Usag
 	err := d.pool.QueryRow(ctx, `SELECT
 		COALESCE(sum(cpu_milli) FILTER (WHERE desired_state='running'),0),
 		COALESCE(sum(mem_mi) FILTER (WHERE desired_state='running'),0),
-		COALESCE(sum(storage_gi),0) + COALESCE((SELECT sum(size_gi) FROM shared_storages WHERE unit_id=$1 AND user_id=$2),0),
+		COALESCE(sum(storage_gi),0) + COALESCE((SELECT sum(size_gi) FROM shared_storages WHERE unit_id=$1 AND user_id=$2 AND scope='personal'),0),
 		count(*)
 		FROM environments WHERE unit_id=$1 AND user_id=$2`, unitID, userID).Scan(&u.CPUMilli, &u.MemMi, &u.StorageGi, &u.EnvCount)
 	return u, err

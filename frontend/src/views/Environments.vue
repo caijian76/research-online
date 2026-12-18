@@ -114,10 +114,15 @@
             <div class="tpl-field tpl-single" style="margin-top: 6px">
               <div class="tpl-label">共享存储</div>
               <el-select v-model="form.shared_storage_id" placeholder="选择共享存储" style="width: 100%" @change="onSharedStorageChange">
-                <el-option v-for="s in sharedStorages" :key="s.id" :label="sharedStorageLabel(s)" :value="s.id" />
+                <el-option v-for="s in sharedStorages" :key="s.id" :label="sharedStorageLabel(s)" :value="s.id">
+                  <div class="shared-storage-option">
+                    <span class="shared-storage-option-name">{{ s.name }}（{{ gi(s.size_gi) }} GiB{{ s.pvc_status === 'pending' ? '，创建中' : '' }}）</span>
+                    <el-tag size="small" :type="s.scope === 'unit' ? 'warning' : 'info'">{{ s.scope === 'unit' ? '单位' : '个人' }}</el-tag>
+                  </div>
+                </el-option>
               </el-select>
               <div v-if="!sharedStorages.length" class="tpl-hint hint-warn" style="margin-top: 6px">
-                暂无共享存储，请先到「共享存储」页面创建。
+                暂无共享存储，请先到「共享存储」或「共享存储(单位)」页面创建。
               </div>
             </div>
             <div class="tpl-row tpl-2col">
@@ -129,12 +134,15 @@
                 <div class="tpl-label">挂载权限</div>
                 <el-radio-group v-model="form.shared_read_only">
                   <el-radio :value="true">只读（推荐）</el-radio>
-                  <el-radio :value="false">读写</el-radio>
+                  <el-radio :value="false" :disabled="sharedReadOnlyForced">读写</el-radio>
                 </el-radio-group>
               </div>
             </div>
+            <div v-if="sharedReadOnlyForced" class="tpl-hint hint-warn" style="margin-bottom: 4px">
+              单位共享存储仅创建者可读写，其他成员只能只读挂载。
+            </div>
             <div class="tpl-hint" style="margin-bottom: 10px">
-              目录不能为 /，且不能位于 /proc、/sys、/dev、/etc 下。共享存储容量在创建时已计入个人存储额度，挂载不重复占用。
+              目录不能为 /，且不能位于 /proc、/sys、/dev、/etc 下。个人共享存储容量计入个人存储额度，单位共享存储容量计入单位存储额度，挂载不重复占用。
             </div>
           </template>
           <div class="tpl-section-title">服务与端口</div>
@@ -269,6 +277,13 @@ const usableTemplates = computed(() => (
 const filteredTemplates = computed(() => (
   form.category_id ? usableTemplates.value.filter((t) => t.category_id === form.category_id) : usableTemplates.value
 ))
+const selectedSharedStorage = computed(() => (
+  sharedStorages.value.find((s) => s.id === form.shared_storage_id) || null
+))
+const sharedReadOnlyForced = computed(() => {
+  const s = selectedSharedStorage.value
+  return !!s && s.scope === 'unit' && s.user_id !== auth.user?.id
+})
 const selectedTemplate = computed(() => templates.value.find((t) => t.id === form.template_id))
 const selectedQuota = computed(() => {
   if (!form.unit_id) return null
@@ -367,7 +382,11 @@ async function loadOptions() {
       used_storage_gi: m.used_storage_gi
     }))
     try {
-      sharedStorages.value = await api.get('/shared-storages')
+      const [personal, unitStorages] = await Promise.all([
+        api.get('/shared-storages').catch(() => []),
+        api.get('/unit-shared-storages').catch(() => [])
+      ])
+      sharedStorages.value = [...personal, ...unitStorages]
     } catch {
       sharedStorages.value = []
     }
@@ -448,11 +467,13 @@ function onSharedToggle(enabled) {
     form.shared_storage_id = first.id
     form.shared_mount_path = defaultSharedMountPath(first)
   }
+  if (sharedReadOnlyForced.value) form.shared_read_only = true
 }
 
 function onSharedStorageChange(id) {
   const s = sharedStorages.value.find((x) => x.id === id)
   if (s) form.shared_mount_path = defaultSharedMountPath(s)
+  if (sharedReadOnlyForced.value) form.shared_read_only = true
 }
 
 function applyTemplateDefaults() {
@@ -584,6 +605,7 @@ async function create() {
     }
     sharedStorageID = form.shared_storage_id
     sharedMountPath = form.shared_mount_path.trim()
+    if (sharedReadOnlyForced.value) form.shared_read_only = true
   }
   creating.value = true
   try {
@@ -626,6 +648,9 @@ onBeforeUnmount(() => { if (offEvents) offEvents() })
 </script>
 
 <style scoped>
+.shared-storage-option { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
+.shared-storage-option-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shared-storage-option .el-tag { flex-shrink: 0; }
 .quota-hint {
   background: #f8fafc; border: 1px dashed #dbe3ee; border-radius: 8px;
   padding: 8px 12px; font-size: 12px; margin: 0 0 14px; color: #374151;

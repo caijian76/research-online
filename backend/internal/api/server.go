@@ -105,6 +105,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/shared-storages", s.withAuth(s.handleCreateSharedStorage))
 	mux.HandleFunc("PATCH /api/shared-storages/{id}", s.withAuth(s.handleUpdateSharedStorage))
 	mux.HandleFunc("DELETE /api/shared-storages/{id}", s.withAuth(s.handleDeleteSharedStorage))
+	mux.HandleFunc("GET /api/unit-shared-storages", s.withAuth(s.handleListUnitSharedStorages))
+	mux.HandleFunc("POST /api/unit-shared-storages", s.withAuth(s.handleCreateUnitSharedStorage))
+	mux.HandleFunc("PATCH /api/unit-shared-storages/{id}", s.withAuth(s.handleUpdateUnitSharedStorage))
+	mux.HandleFunc("DELETE /api/unit-shared-storages/{id}", s.withAuth(s.handleDeleteUnitSharedStorage))
 
 	mux.HandleFunc("GET /api/units/{id}", s.withAuth(s.handleGetUnit))
 	mux.HandleFunc("GET /api/units/{id}/members", s.withAuth(s.handleListMembers))
@@ -201,7 +205,7 @@ func scopesForWrite(method, path string) []string {
 			return []string{"environments", "overview", "env"}
 		}
 	}
-	if strings.HasPrefix(path, "/api/shared-storages") {
+	if strings.HasPrefix(path, "/api/shared-storages") || strings.HasPrefix(path, "/api/unit-shared-storages") {
 		return []string{"storages", "overview", "unit", "units", "environments", "env"}
 	}
 	switch {

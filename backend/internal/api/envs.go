@@ -618,7 +618,20 @@ func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request,
 	}
 	if req.SharedStorageID != nil && *req.SharedStorageID > 0 {
 		st, err := s.db.GetSharedStorage(r.Context(), *req.SharedStorageID)
-		if err != nil || st.UserID != u.ID || st.UnitID != unit.ID {
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "共享存储不存在或不属于您")
+			return
+		}
+		if st.Scope == "unit" {
+			if st.UnitID != unit.ID {
+				writeError(w, http.StatusBadRequest, "共享存储不存在或不属于本单位")
+				return
+			}
+			if st.UserID != u.ID && !sharedReadOnly {
+				writeError(w, http.StatusBadRequest, "单位共享存储仅创建者可读写挂载，其他成员只能只读挂载")
+				return
+			}
+		} else if st.UserID != u.ID || st.UnitID != unit.ID {
 			writeError(w, http.StatusBadRequest, "共享存储不存在或不属于您")
 			return
 		}
@@ -1040,7 +1053,16 @@ func (s *Server) handleUpdateEnvironment(w http.ResponseWriter, r *http.Request,
 		} else {
 			sameID := *req.SharedStorageID == env.SharedStorageID
 			st, err := s.db.GetSharedStorage(r.Context(), *req.SharedStorageID)
-			if err != nil || st.UserID != env.UserID || st.UnitID != env.UnitID {
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "共享存储不存在或不属于该环境所属用户")
+				return
+			}
+			if st.Scope == "unit" {
+				if st.UnitID != env.UnitID {
+					writeError(w, http.StatusBadRequest, "共享存储不存在或不属于该环境所属单位")
+					return
+				}
+			} else if st.UserID != env.UserID || st.UnitID != env.UnitID {
 				writeError(w, http.StatusBadRequest, "共享存储不存在或不属于该环境所属用户")
 				return
 			}
@@ -1062,10 +1084,25 @@ func (s *Server) handleUpdateEnvironment(w http.ResponseWriter, r *http.Request,
 			} else if sameID {
 				readOnly = env.SharedReadOnly
 			}
+			if st.Scope == "unit" && st.UserID != env.UserID {
+				if req.SharedReadOnly != nil && !*req.SharedReadOnly {
+					writeError(w, http.StatusBadRequest, "单位共享存储仅创建者可读写挂载，其他成员只能只读挂载")
+					return
+				}
+				readOnly = true
+			}
 			sharedStorageID, sharedPVCName, sharedMountPath, sharedReadOnly = st.ID, st.PVCName, mp, readOnly
 		}
 	} else if req.SharedReadOnly != nil && env.SharedStorageID > 0 {
 		sharedReadOnly = *req.SharedReadOnly
+		if env.SharedStorageID > 0 {
+			if st, err := s.db.GetSharedStorage(r.Context(), env.SharedStorageID); err == nil && st.Scope == "unit" && st.UserID != env.UserID {
+				if !sharedReadOnly {
+					writeError(w, http.StatusBadRequest, "单位共享存储仅创建者可读写挂载，其他成员只能只读挂载")
+					return
+				}
+			}
+		}
 	}
 
 	if env.RootPV && storage > env.StorageGi {

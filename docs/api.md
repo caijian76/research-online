@@ -254,16 +254,22 @@
 
 ### 可挂载共享存储
 
-`GET /api/environments/{id}/shared-storages` → 该环境所属用户可挂载的 `SharedStorage[]`
+`GET /api/environments/{id}/shared-storages` → 该环境所属用户的个人共享存储 + 该单位下的单位共享存储（`SharedStorage[]`）
 
 ## 6. 共享存储（平台管理员不可用）
 
 | 接口 | 请求 | 响应 |
 |---|---|---|
-| `GET /api/shared-storages` | — | `SharedStorage[]`（含 pvc_status） |
+| `GET /api/shared-storages` | — | 当前用户的个人 `SharedStorage[]`（含 `scope=personal`、pvc_status） |
 | `POST /api/shared-storages` | `{name, size_gi}`（名称 2–32 位小写字母/数字/连字符） | 201 `SharedStorage` |
 | `PATCH /api/shared-storages/{id}` | `{size_gi}`（只能扩容） | `SharedStorage` |
 | `DELETE /api/shared-storages/{id}` | — | `{message:"共享存储已删除"}` |
+| `GET /api/unit-shared-storages` | — | 当前用户所属单位的 `SharedStorage[]`（`scope=unit`） |
+| `POST /api/unit-shared-storages` | `{name, size_gi}`（仅二级管理员；占用单位存储配额） | 201 `SharedStorage` |
+| `PATCH /api/unit-shared-storages/{id}` | `{size_gi}`（仅创建者；只能扩容） | `SharedStorage` |
+| `DELETE /api/unit-shared-storages/{id}` | —（仅创建者） | `{message:"共享存储已删除"}` |
+
+单位共享存储仅创建者可在环境中读写挂载，本单位其他成员只能只读挂载。
 
 ## 7. 单位内管理（平台管理员 / 该单位二级管理员）
 

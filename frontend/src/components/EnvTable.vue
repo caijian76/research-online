@@ -137,7 +137,12 @@
             <div class="tpl-field tpl-single" style="margin-top: 6px">
               <div class="tpl-label">共享存储</div>
               <el-select v-model="form.shared_storage_id" placeholder="选择共享存储" style="width: 100%" @change="onSharedStorageChange">
-                <el-option v-for="s in envStorages" :key="s.id" :label="sharedStorageLabel(s)" :value="s.id" />
+                <el-option v-for="s in envStorages" :key="s.id" :label="sharedStorageLabel(s)" :value="s.id">
+                  <div class="shared-storage-option">
+                    <span class="shared-storage-option-name">{{ s.name }}（{{ gi(s.size_gi) }} GiB{{ s.pvc_status === 'pending' ? '，创建中' : '' }}）</span>
+                    <el-tag size="small" :type="s.scope === 'unit' ? 'warning' : 'info'">{{ s.scope === 'unit' ? '单位' : '个人' }}</el-tag>
+                  </div>
+                </el-option>
               </el-select>
               <div v-if="!envStorages.length" class="tpl-hint hint-warn" style="margin-top: 6px">
                 该环境所属用户暂无共享存储。
@@ -152,12 +157,15 @@
                 <div class="tpl-label">挂载权限</div>
                 <el-radio-group v-model="form.shared_read_only">
                   <el-radio :value="true">只读（推荐）</el-radio>
-                  <el-radio :value="false">读写</el-radio>
+                  <el-radio :value="false" :disabled="envSharedReadOnlyForced">读写</el-radio>
                 </el-radio-group>
               </div>
             </div>
+            <div v-if="envSharedReadOnlyForced" class="tpl-hint hint-warn" style="margin-bottom: 4px">
+              单位共享存储仅创建者可读写，其他成员只能只读挂载。
+            </div>
             <div class="tpl-hint" style="margin-bottom: 10px">
-              目录不能为 /，且不能位于 /proc、/sys、/dev、/etc 下。共享存储容量已计入所属用户的存储额度，挂载不重复占用。
+              目录不能为 /，且不能位于 /proc、/sys、/dev、/etc 下。个人共享存储容量计入个人存储额度，单位共享存储容量计入单位存储额度，挂载不重复占用。
             </div>
           </template>
           <div class="tpl-section-title">服务与端口</div>
@@ -256,6 +264,13 @@ const form = reactive({
 const shmMaxMi = computed(() => Math.max(1, Math.floor(Number(form.mem_gib || 0) * 512)))
 watch(() => form.mem_gib, () => {
   if (form.shm_enabled && form.shm_mi > shmMaxMi.value) form.shm_mi = shmMaxMi.value
+})
+const selectedEnvStorage = computed(() => (
+  envStorages.value.find((s) => s.id === form.shared_storage_id) || null
+))
+const envSharedReadOnlyForced = computed(() => {
+  const s = selectedEnvStorage.value
+  return !!s && s.scope === 'unit' && s.user_id !== editingRow.value?.user_id
 })
 
 function openConnect(row) {
@@ -388,11 +403,13 @@ function onSharedToggle(enabled) {
     form.shared_storage_id = first.id
     form.shared_mount_path = defaultSharedMountPath(first)
   }
+  if (envSharedReadOnlyForced.value) form.shared_read_only = true
 }
 
 function onSharedStorageChange(id) {
   const s = envStorages.value.find((x) => x.id === id)
   if (s) form.shared_mount_path = defaultSharedMountPath(s)
+  if (envSharedReadOnlyForced.value) form.shared_read_only = true
 }
 
 async function saveEdit() {
@@ -464,6 +481,7 @@ async function saveEdit() {
     }
     sharedStorageID = form.shared_storage_id
     sharedMountPath = form.shared_mount_path.trim()
+    if (envSharedReadOnlyForced.value) form.shared_read_only = true
   }
   saving.value = true
   try {
@@ -531,6 +549,9 @@ async function remove(row) {
 </script>
 
 <style scoped>
+.shared-storage-option { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
+.shared-storage-option-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shared-storage-option .el-tag { flex-shrink: 0; }
 .tpl-name-hover {
   display: inline-block;
   cursor: help;

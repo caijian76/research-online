@@ -16,6 +16,7 @@ const routes = [
       { path: 'users', name: 'users', component: () => import('@/views/Users.vue'), meta: { admin: true } },
       { path: 'templates', name: 'templates', component: () => import('@/views/Templates.vue'), meta: { admin: true } },
       { path: 'unit-templates', name: 'unit-templates', component: () => import('@/views/UnitTemplates.vue'), meta: { unitAdmin: true } },
+      { path: 'unit-storages', name: 'unit-storages', component: () => import('@/views/UnitSharedStorages.vue'), meta: { unitAdmin: true } },
       { path: 'images', name: 'images', component: () => import('@/views/CustomImages.vue'), meta: { imageManager: true } },
       { path: 'settings', name: 'settings', component: () => import('@/views/Settings.vue'), meta: { admin: true } },
       { path: 'audit-logs', name: 'audit-logs', component: () => import('@/views/AuditLogs.vue'), meta: { admin: true } },

@@ -221,18 +221,21 @@ type PortListView struct {
 }
 
 // SharedStorage 是用户创建的 RWX 共享存储，环境可只读或读写挂载到指定目录。
+// Scope 为 personal（个人）或 unit（单位共享），单位共享仅创建者可读写挂载。
 type SharedStorage struct {
-	ID        int64     `json:"id"`
-	UserID    int64     `json:"user_id"`
-	UnitID    int64     `json:"unit_id"`
-	Name      string    `json:"name"`
-	PVCName   string    `json:"pvc_name"`
-	Namespace string    `json:"namespace"`
-	SizeGi    int64     `json:"size_gi"`
-	Status    string    `json:"pvc_status,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
-	Username  string    `json:"username,omitempty"`
-	UnitName  string    `json:"unit_name,omitempty"`
+	ID          int64     `json:"id"`
+	UserID      int64     `json:"user_id"`
+	UnitID      int64     `json:"unit_id"`
+	Name        string    `json:"name"`
+	PVCName     string    `json:"pvc_name"`
+	Namespace   string    `json:"namespace"`
+	SizeGi      int64     `json:"size_gi"`
+	Scope       string    `json:"scope"`
+	Status      string    `json:"pvc_status,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	Username    string    `json:"username,omitempty"`
+	DisplayName string    `json:"display_name,omitempty"`
+	UnitName    string    `json:"unit_name,omitempty"`
 }
 
 type Snapshot struct {

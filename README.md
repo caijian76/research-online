@@ -29,7 +29,8 @@
   - 可选"开启图形化界面"：开启时容器启动 `sshd,vnc,websockify` 并提供 noVNC；关闭时仅启动 `sshd`。
   - 可按模板能力开启 Coder Server（`codeserver`）与 Jupyter（`jupyter`），通过平台内部转发访问，并注入 `CODESERVER_PW` / `JUPYTER_PW`；Jupyter 额外注入 `JUPYTER_BASE_URL`。Coder 前端使用相对路径，现有镜像无需额外配置。
 - **共享存储**
-  - 除平台管理员外，每个用户都可以在「共享存储」中创建 RWX（`rook-cephfs`）共享存储，容量计入个人与单位存储额度。
+  - 除平台管理员外，每个用户都可以在「共享存储」中创建 RWX（`rook-cephfs`）个人共享存储，容量计入个人与单位存储额度。
+  - 二级管理员还可在单位管理「共享存储(单位)」中创建单位级 RWX 共享存储：占用单位存储配额（不占用其个人配额）；创建者可在环境中读写挂载，本单位其他成员只能只读挂载。
   - PVC 命名 `{用户名}-{存储名}`，创建在用户所属单位的命名空间；同一份存储可挂载到该用户的多个环境中。
   - 被环境挂载的共享存储不能删除；删除前需先在环境中解除挂载。
 - **连接方式**
@@ -232,7 +233,7 @@ http://<NodeIP>:30080
 
 本仓库的容器包为 **public**，集群可匿名拉取，无需 `imagePullSecrets`。首次发布构建器镜像后，请到 GitHub Packages 确认 `research-platform-image-builder` 包同样为 public；若为 Private，需要让各单位命名空间的构建 Pod 具备 GHCR pull secret。
 
-镜像标签的用途：`latest` 与 `0.7.0` / `0.7` 这类标签只在发版时产生，适合稳定部署；`sha-<提交>` 不可变，适合精确回溯。`deploy/03-backend.yaml` 当前使用 `0.7.0` 并配 `imagePullPolicy: IfNotPresent`。旧的 `edge` / `main` 标签来自先前"每次 push 都构建"的配置，已停止更新，不要继续引用。
+镜像标签的用途：`latest` 与 `0.7.1` / `0.7` 这类标签只在发版时产生，适合稳定部署；`sha-<提交>` 不可变，适合精确回溯。`deploy/03-backend.yaml` 当前使用 `0.7.1` 并配 `imagePullPolicy: IfNotPresent`。旧的 `edge` / `main` 标签来自先前"每次 push 都构建"的配置，已停止更新，不要继续引用。
 
 > 若把包可见性改为 Private，才需要创建 pull secret：`kubectl -n research-system create secret docker-registry ghcr-pull --docker-server=ghcr.io --docker-username=<GitHub 用户名> --docker-password=<带 read:packages 权限的 PAT>`，并在清单中补 `imagePullSecrets: [{name: ghcr-pull}]`。
 
@@ -267,7 +268,7 @@ http://<NodeIP>:30080
 | `CUSTOM_IMAGES_ENABLED` | `false` | 是否启用自定义镜像制作（`deploy` 清单默认设为 `true`） |
 | `CUSTOM_IMAGE_REGISTRY` | `sealos.hub:5000` | 自定义镜像私有仓库地址 |
 | `CUSTOM_IMAGE_REPOSITORY` | `research-platform/custom-images` | 自定义镜像仓库路径 |
-| `CUSTOM_IMAGE_BUILDER_IMAGE` | `ghcr.io/caijian76/research-platform-image-builder:0.7.0` | 镜像构建 Job 使用的构建器镜像（与后端版本一致） |
+| `CUSTOM_IMAGE_BUILDER_IMAGE` | `ghcr.io/caijian76/research-platform-image-builder:0.7.1` | 镜像构建 Job 使用的构建器镜像（与后端版本一致） |
 | `CUSTOM_IMAGE_REGISTRY_INSECURE` | `true` | 是否允许以 HTTP / 跳过 TLS 访问自定义镜像仓库 |
 | `CUSTOM_IMAGE_REGISTRY_AUTH_FILE` | 空 | 后端容器内仓库凭证文件路径（`deploy` 清单为 `/etc/registry-auth/config.json`） |
 | `CUSTOM_IMAGE_REGISTRY_ALIAS_HOST` | 仓库主机名（不含端口） | 集群内访问仓库时用于 hosts 映射的主机名 |
@@ -351,7 +352,7 @@ kubectl -n research-system rollout restart deployment/research-platform
 - **Coder Server / Jupyter**：仅当模板允许时可选。开启后分别追加 `codeserver` / `jupyter` 到 `SERVICES`、注入 `CODESERVER_PW` / `JUPYTER_PW`（留空自动生成 8 位字母数字），并创建对应 ClusterIP Service。
 - **规格**：创建时只校验单个环境的 CPU/内存不超过个人上限、全部环境存储合计不超过个人与单位上限；不考虑当前运行中 Pod 的 CPU/内存用量。启动时才校验运行中合计是否超过个人与单位上限。
 - **大SHM**：内存配置右侧可开启「大shm」并填写 MiB 大小（不能超过内存的 1/2）。开启后创建 Pod 时会挂载 `medium: Memory` 的 emptyDir 到 `/dev/shm`，`sizeLimit` 为填写值；写入 SHM 的内容占用容器内存，过大可能导致 OOM。
-- **共享存储**：可选择启用并挂载一个自己的共享存储，填写容器内挂载目录，选择只读（默认）或读写。挂载目录不能为 `/`，且不能位于 `/proc`、`/sys`、`/dev`、`/etc` 下。共享存储容量在创建存储时已计入个人额度，挂载本身不重复占用。
+- **共享存储**：可选择启用并挂载一个个人共享存储或本单位共享存储（下拉标记个人/单位），填写容器内挂载目录，选择只读（默认）或读写。挂载目录不能为 `/`，且不能位于 `/proc`、`/sys`、`/dev`、`/etc` 下。个人共享存储容量计入个人额度，单位共享存储容量计入单位额度，挂载本身不重复占用；单位共享存储仅创建者可选择读写，其他成员只能只读挂载。
 - **默认状态**：创建后环境为「已停止」，仅创建 RootPV PVC（如适用）与数据库记录，不创建 Pod/Service；需在列表中点击「启动」后连接使用。
 - **环境互访**：启动时会额外创建一个与主机名同名的 headless Service（`clusterIP: None`），同一单位（命名空间）内的其他环境可直接用主机名互访，例如在 `test2` 中 `ping test1`、`ssh test1`、`curl http://test1:8080`。跨单位需要带命名空间：`ping test1.research-unit-yf`。注意不能拿 `svc-<名>-ssh` 这类 NodePort/ClusterIP Service 做 ICMP —— 发往 ClusterIP 的 ICMP 不会被 kube-proxy 转发，会返回 `Destination Port Unreachable`。
 - 每次打开新建对话框都会重新拉取额度，新建/停止/启动/删除后"运行中 CPU/内存"和"已分配存储"会实时更新。
@@ -365,7 +366,7 @@ kubectl -n research-system rollout restart deployment/research-platform
 - 存储只能增加、不能减少；调整后重新统计个人与单位的环境存储总量并校验额度。存储增加时后端会对 RootPV PVC 执行扩容，文件系统扩容在下次启动挂载时完成。
 - 关闭图形化界面会删除 noVNC Service；重新开启后下次启动自动重建。
 - 「大shm」可开关并调整大小（不超过内存的 1/2），保存后下次启动重建 Pod 时生效。
-- 共享存储的启用、存储选择、挂载目录与只读/读写开关可在编辑时调整，保存后下次启动生效；只能选择该环境所属用户的共享存储。
+- 共享存储的启用、存储选择、挂载目录与只读/读写开关可在编辑时调整，保存后下次启动生效；可选择该环境所属用户的个人共享存储或本单位的单位共享存储（单位共享存储仅创建者可读写，其他成员只能只读）。
 
 ### 环境生命周期
 
@@ -435,7 +436,7 @@ RootPV 环境会：
   - 存储类：`SHARED_STORAGE_CLASS`（默认 `rook-cephfs`）。
 - 容量在创建时计入个人与单位存储额度；列表会展示 PVC 的 `Bound/Pending` 状态。
 - 支持在线扩容：在原 PVC 上直接扩大容量，已挂载环境无需重启；只能增加、不能减少，扩容增量计入个人与单位存储额度。
-- 环境创建/编辑时可选择启用共享存储，填写挂载目录并选择只读（默认）或读写；同一个共享存储可同时挂载到该用户的多个环境。
+- 环境创建/编辑时可选择启用个人共享存储或单位共享存储（下拉标记个人/单位），填写挂载目录并选择只读（默认）或读写；同一个共享存储可同时挂载到多个环境。单位共享存储仅创建者可读写挂载，同单位其他成员只能只读挂载。
 - 被任一环境引用的共享存储禁止删除；需先在环境中解除挂载，删除后 PVC 数据不可恢复。
 - 单位删除、成员移除、平台用户删除都会检查共享存储，存在时拒绝操作。
 
@@ -452,7 +453,7 @@ RootPV 环境会：
 | `memberships` | 用户-单位关系、角色（`unit_admin` / `member`）、个人资源上限 |
 | `templates` | 容器模板：镜像、RootPV 标志、默认规格、SSH/noVNC/Coder/Jupyter 端口、图形化/服务开关、启用状态 |
 | `environments` | 环境元数据：Pod/PVC/Service 名称、共享存储挂载、资源、端口、加密密码、期望状态与运行状态 |
-| `shared_storages` | 用户共享存储：名称、PVC 名称、命名空间、容量，环境通过 `shared_storage_id` 引用 |
+| `shared_storages` | 共享存储：名称、PVC 名称、命名空间、容量、`scope`（personal/unit），环境通过 `shared_storage_id` 引用 |
 | `env_ports` | 自定义端口映射：容器端口、自动分配的 NodePort、Service 名称与协议 |
 | `snapshots` | 环境快照记录：名称、K8s VolumeSnapshot 名称、状态、大小与错误信息 |
 | `settings` | 平台集群总资源上限（单行） |
@@ -486,7 +487,7 @@ kubectl -n research-system exec deploy/postgres -- \
 | 平台管理 | `GET /admin/overview`、`GET/PUT /admin/settings`、`GET/POST /admin/units`、`PATCH/DELETE /admin/units/{id}`、`GET/POST /admin/users`、`PATCH/DELETE /admin/users/{id}`、`GET/POST /admin/templates`、`PATCH/DELETE /admin/templates/{id}`、`GET /admin/environments`、`GET /admin/audit-logs`、`DELETE /admin/audit-logs?days=7` |
 | 快照 | `GET/POST /environments/{id}/snapshots`、`DELETE /environments/{id}/snapshots/{sid}`、`POST /environments/{id}/snapshots/{sid}/restore` |
 | 端口映射 | `GET/POST /environments/{id}/ports`、`DELETE /environments/{id}/ports/{pid}` |
-| 共享存储 | `GET/POST /shared-storages`、`PATCH/DELETE /shared-storages/{id}`、`GET /environments/{id}/shared-storages` |
+| 共享存储 | `GET/POST /shared-storages`、`PATCH/DELETE /shared-storages/{id}`、`GET/POST /unit-shared-storages`、`PATCH/DELETE /unit-shared-storages/{id}`、`GET /environments/{id}/shared-storages` |
 | 健康检查 | `GET /api/healthz` |
 
 > `DELETE /api/admin/audit-logs` 默认清理 7 天以前的日志，可用 `days` 指定 1–3650 天；带 `dry_run=1` 时只返回待删除条数，不执行删除。

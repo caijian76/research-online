@@ -155,6 +155,15 @@ func (s *Server) handleUpdateUnit(w http.ResponseWriter, r *http.Request, u *mod
 		writeError(w, http.StatusBadRequest, "存储上限不能低于已分配给成员的存储配额合计（存储配额不可超分）")
 		return
 	}
+	unitSharedStorage, err := s.db.SumUnitSharedStorage(r.Context(), id, 0)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if req.StorageGi < allocatedStorage+unitSharedStorage {
+		writeError(w, http.StatusBadRequest, "存储上限不能低于已分配给成员的存储配额与单位共享存储容量合计")
+		return
+	}
 	limits, err := s.platformLimitsOrInit(r)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -355,7 +364,12 @@ func (s *Server) handleCreateMember(w http.ResponseWriter, r *http.Request, u *m
 		writeError(w, http.StatusInternalServerError, aErr.Error())
 		return
 	}
-	if allocatedStorage+req.StorageGi > unit.StorageGi {
+	unitSharedStorage, aErr := s.db.SumUnitSharedStorage(r.Context(), unitID, 0)
+	if aErr != nil {
+		writeError(w, http.StatusInternalServerError, aErr.Error())
+		return
+	}
+	if allocatedStorage+unitSharedStorage+req.StorageGi > unit.StorageGi {
 		writeError(w, http.StatusBadRequest, "成员存储配额合计将超出单位存储上限（存储配额不可超分）")
 		return
 	}
@@ -434,7 +448,12 @@ func (s *Server) handleUpdateMember(w http.ResponseWriter, r *http.Request, u *m
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if allocatedStorage+req.StorageGi > unit.StorageGi {
+	unitSharedStorage, err := s.db.SumUnitSharedStorage(r.Context(), unitID, 0)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if allocatedStorage+unitSharedStorage+req.StorageGi > unit.StorageGi {
 		writeError(w, http.StatusBadRequest, "成员存储配额合计将超出单位存储上限（存储配额不可超分）")
 		return
 	}

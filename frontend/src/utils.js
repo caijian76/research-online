@@ -67,5 +67,6 @@ export const defaultSharedMountPath = (s) => (s ? `/mnt/${s.name}` : '')
 
 export function sharedStorageLabel(s) {
   const suffix = s.pvc_status === 'bound' ? '' : (s.pvc_status === 'pending' ? '，创建中' : '')
-  return `${s.name}（${gi(s.size_gi)} GiB${suffix}）`
+  const scope = s.scope === 'unit' ? '单位' : '个人'
+  return `${s.name}（${scope} · ${gi(s.size_gi)} GiB${suffix}）`
 }

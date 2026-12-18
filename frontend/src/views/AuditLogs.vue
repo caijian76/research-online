@@ -114,6 +114,12 @@ const actionLabels = {
   retire_custom_image: '下架自定义镜像',
   republish_custom_image: '上架自定义镜像',
   purge_custom_image: '删除自定义镜像',
+  create_shared_storage: '创建共享存储',
+  update_shared_storage: '扩容共享存储',
+  delete_shared_storage: '删除共享存储',
+  create_unit_shared_storage: '创建单位共享存储',
+  update_unit_shared_storage: '扩容单位共享存储',
+  delete_unit_shared_storage: '删除单位共享存储',
   delete_audit_logs: '清理审计日志'
 }
 
