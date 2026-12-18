@@ -1,11 +1,13 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
 
+	"research-platform/backend/internal/db"
 	"research-platform/backend/internal/models"
 )
 
@@ -124,26 +126,6 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request, u *mod
 					return
 				}
 			} else {
-				for _, m := range memberships {
-					if m.Role != "unit_admin" || role == "unit_admin" {
-						continue
-					}
-					members, err := s.db.ListMembers(r.Context(), m.UnitID)
-					if err != nil {
-						writeError(w, http.StatusInternalServerError, err.Error())
-						return
-					}
-					admins := 0
-					for _, x := range members {
-						if x.Role == "unit_admin" {
-							admins++
-						}
-					}
-					if admins <= 1 {
-						writeError(w, http.StatusBadRequest, fmt.Sprintf("单位「%s」至少需要保留一名二级管理员", m.UnitName))
-						return
-					}
-				}
 				syncRole = true
 			}
 		}
@@ -162,7 +144,12 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request, u *mod
 		writeError(w, http.StatusBadRequest, "密码长度至少 8 位")
 		return
 	}
-	if err := s.db.UpdateUserAndRoles(r.Context(), id, req.DisplayName, req.Email, isAdmin, disabled, req.Password, role, syncRole); err != nil {
+	if err := s.db.UpdateUserAndRolesReserved(r.Context(), id, req.DisplayName, req.Email, isAdmin, disabled, req.Password, role, syncRole); err != nil {
+		var qe *db.QuotaError
+		if errors.As(err, &qe) {
+			writeError(w, http.StatusBadRequest, qe.Message)
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -197,25 +184,17 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request, u *mod
 			return
 		}
 	}
-	envs, err := s.db.ListEnvironments(r.Context(), 0, id)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if len(envs) > 0 {
-		writeError(w, http.StatusConflict, fmt.Sprintf("该用户仍有 %d 个科研环境，请先在「科研环境」中删除后再删除用户", len(envs)))
-		return
-	}
-	storages, err := s.db.ListSharedStoragesByUser(r.Context(), id)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if len(storages) > 0 {
-		writeError(w, http.StatusConflict, fmt.Sprintf("该用户仍有 %d 个共享存储，请先删除后再删除用户", len(storages)))
-		return
-	}
-	if err := s.db.DeleteUser(r.Context(), id); err != nil {
+	if err := s.db.DeleteUserReserved(r.Context(), id); err != nil {
+		var ce *db.ConflictError
+		if errors.As(err, &ce) {
+			writeError(w, http.StatusConflict, ce.Message)
+			return
+		}
+		var qe *db.QuotaError
+		if errors.As(err, &qe) {
+			writeError(w, http.StatusBadRequest, qe.Message)
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

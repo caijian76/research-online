@@ -1,12 +1,15 @@
 package api
 
 import (
+	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 
+	"research-platform/backend/internal/db"
 	"research-platform/backend/internal/kube"
 	"research-platform/backend/internal/models"
 )
@@ -58,41 +61,43 @@ func (s *Server) handleCreatePort(w http.ResponseWriter, r *http.Request, u *mod
 		writeError(w, http.StatusBadRequest, "协议只能是 TCP 或 UDP")
 		return
 	}
-	count, err := s.db.CountEnvPorts(r.Context(), env.ID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if count >= maxCustomPorts {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("每个环境最多添加 %d 个自定义端口映射", maxCustomPorts))
-		return
-	}
 	if env.Graphical && req.ContainerPort == env.VNCPort {
 		writeError(w, http.StatusBadRequest, "该容器端口已被 VNC 端口占用")
 		return
 	}
-	if existing, _ := s.db.GetEnvPortByContainer(r.Context(), env.ID, req.ContainerPort, protocol); existing != nil {
-		writeError(w, http.StatusBadRequest, "该容器端口映射已存在")
+
+	svcName := kube.CustomPortServiceName(env.PodName, protocol, req.ContainerPort)
+	p, err := s.db.ReserveEnvPort(r.Context(), env.ID, req.ContainerPort, svcName, protocol, maxCustomPorts)
+	if err != nil {
+		var qe *db.QuotaError
+		if errors.As(err, &qe) {
+			writeError(w, http.StatusBadRequest, qe.Message)
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "保存端口映射失败: "+err.Error())
 		return
 	}
-
 	proto := corev1.ProtocolTCP
 	if protocol == "UDP" {
 		proto = corev1.ProtocolUDP
 	}
-	svcName := kube.CustomPortServiceName(env.PodName, protocol, req.ContainerPort)
 	nodePort, err := s.kube.EnsurePortService(r.Context(), env, svcName, req.ContainerPort, proto)
 	if err != nil {
+		if relErr := s.db.DeleteEnvPortReserved(r.Context(), env.ID, p.ID); relErr != nil {
+			log.Printf("rollback env port reservation %d: %v", p.ID, relErr)
+		}
 		writeError(w, http.StatusInternalServerError, "创建端口映射失败: "+err.Error())
 		return
 	}
-	p, err := s.db.CreateEnvPort(r.Context(), env.ID, req.ContainerPort, nodePort, svcName, protocol)
-	if err != nil {
-		// Roll back the service if persistence failed.
+	if err := s.db.UpdateEnvPortNodePort(r.Context(), p.ID, nodePort); err != nil {
 		_ = s.kube.DeleteService(r.Context(), env.Namespace, svcName)
+		if relErr := s.db.DeleteEnvPortReserved(r.Context(), env.ID, p.ID); relErr != nil {
+			log.Printf("rollback env port reservation %d: %v", p.ID, relErr)
+		}
 		writeError(w, http.StatusInternalServerError, "保存端口映射失败: "+err.Error())
 		return
 	}
+	p.NodePort = nodePort
 	s.db.Audit(r.Context(), u.ID, u.Username, "create_env_port", env.Name,
 		fmt.Sprintf("容器端口 %d -> NodePort %d (%s)", req.ContainerPort, nodePort, protocol))
 	writeJSON(w, http.StatusCreated, models.PortMapping{

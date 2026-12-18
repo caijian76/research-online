@@ -264,21 +264,22 @@ func (s *Server) handleDeleteSharedStorage(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusForbidden, "无权删除该共享存储")
 		return
 	}
-	used, err := s.db.CountEnvironmentsUsingSharedStorage(r.Context(), rec.ID)
-	if err != nil {
+	if err := s.db.DeleteSharedStorageReserved(r.Context(), rec.ID); err != nil {
+		var ce *db.ConflictError
+		if errors.As(err, &ce) {
+			writeError(w, http.StatusConflict, ce.Message)
+			return
+		}
+		var qe *db.QuotaError
+		if errors.As(err, &qe) {
+			writeError(w, http.StatusBadRequest, qe.Message)
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if used > 0 {
-		writeError(w, http.StatusConflict, "该共享存储仍被环境挂载，请先解除挂载后再删除")
 		return
 	}
 	if err := s.kube.DeleteSharedStoragePVC(r.Context(), rec.Namespace, rec.PVCName); err != nil {
 		writeError(w, http.StatusInternalServerError, "删除共享存储 PVC 失败: "+err.Error())
-		return
-	}
-	if err := s.db.DeleteSharedStorageReserved(r.Context(), rec.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	s.db.Audit(r.Context(), u.ID, u.Username, "delete_shared_storage", rec.Name, rec.Namespace+"/"+rec.PVCName)
@@ -525,21 +526,22 @@ func (s *Server) handleDeleteUnitSharedStorage(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusForbidden, "仅创建者可删除该单位共享存储")
 		return
 	}
-	used, err := s.db.CountEnvironmentsUsingSharedStorage(r.Context(), rec.ID)
-	if err != nil {
+	if err := s.db.DeleteSharedStorageReserved(r.Context(), rec.ID); err != nil {
+		var ce *db.ConflictError
+		if errors.As(err, &ce) {
+			writeError(w, http.StatusConflict, ce.Message)
+			return
+		}
+		var qe *db.QuotaError
+		if errors.As(err, &qe) {
+			writeError(w, http.StatusBadRequest, qe.Message)
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if used > 0 {
-		writeError(w, http.StatusConflict, "该共享存储仍被环境挂载，请先解除挂载后再删除")
 		return
 	}
 	if err := s.kube.DeleteSharedStoragePVC(r.Context(), rec.Namespace, rec.PVCName); err != nil {
 		writeError(w, http.StatusInternalServerError, "删除共享存储 PVC 失败: "+err.Error())
-		return
-	}
-	if err := s.db.DeleteSharedStorageReserved(r.Context(), rec.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	s.db.Audit(r.Context(), u.ID, u.Username, "delete_unit_shared_storage", rec.Name, rec.Namespace+"/"+rec.PVCName)

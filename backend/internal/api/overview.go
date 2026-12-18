@@ -1,8 +1,10 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 
+	"research-platform/backend/internal/db"
 	"research-platform/backend/internal/models"
 )
 
@@ -18,11 +20,8 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request, u *model
 		return
 	}
 	if limits.CPUMilli <= 0 && limits.MemMi <= 0 {
-		limits.CPUMilli, limits.MemMi = clusterCPU, clusterMem
-		if limits.StorageGi <= 0 {
-			limits.StorageGi = s.cfg.PlatformStorageGi
-		}
-		if err := s.db.SetPlatformLimits(r.Context(), limits); err != nil {
+		limits, err = s.db.InitPlatformLimitsIfEmpty(r.Context(), clusterCPU, clusterMem, s.cfg.PlatformStorageGi)
+		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -78,38 +77,16 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request, u 
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if req.CPUMilli <= 0 || req.MemMi <= 0 || req.StorageGi <= 0 {
-		writeError(w, http.StatusBadRequest, "平台资源上限必须大于 0")
-		return
-	}
-	if req.EphemeralStorageMi <= 0 {
-		if req.AllowEphemeral {
-			writeError(w, http.StatusBadRequest, "单个临时存储上限必须大于 0")
-			return
-		}
-		current, err := s.db.GetPlatformLimits(r.Context())
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		req.EphemeralStorageMi = current.EphemeralStorageMi
-		if req.EphemeralStorageMi <= 0 {
-			req.EphemeralStorageMi = 500
-		}
-	}
-	allocated, err := s.db.SumUnitLimits(r.Context())
+	updated, err := s.db.ReserveUpdatePlatformLimits(r.Context(), req)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if allocated.CPUMilli > req.CPUMilli || allocated.MemMi > req.MemMi || allocated.StorageGi > req.StorageGi {
-		writeError(w, http.StatusBadRequest, "平台上限不能小于已分配给二级单位的资源总量")
-		return
-	}
-	if err := s.db.SetPlatformLimits(r.Context(), req); err != nil {
+		var qe *db.QuotaError
+		if errors.As(err, &qe) {
+			writeError(w, http.StatusBadRequest, qe.Message)
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	s.db.Audit(r.Context(), u.ID, u.Username, "update_platform_limits", "", "")
-	writeJSON(w, http.StatusOK, req)
+	writeJSON(w, http.StatusOK, updated)
 }

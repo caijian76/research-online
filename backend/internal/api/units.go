@@ -55,10 +55,7 @@ func (s *Server) platformLimitsOrInit(r *http.Request) (models.PlatformLimits, e
 		if err != nil {
 			return limits, err
 		}
-		limits.CPUMilli, limits.MemMi, limits.StorageGi = cpu, mem, s.cfg.PlatformStorageGi
-		if err := s.db.SetPlatformLimits(r.Context(), limits); err != nil {
-			return limits, err
-		}
+		return s.db.InitPlatformLimitsIfEmpty(r.Context(), cpu, mem, s.cfg.PlatformStorageGi)
 	}
 	return limits, nil
 }
@@ -79,18 +76,8 @@ func (s *Server) handleCreateUnit(w http.ResponseWriter, r *http.Request, u *mod
 		writeError(w, http.StatusBadRequest, "CPU / 内存 / 存储上限必须大于 0")
 		return
 	}
-	limits, err := s.platformLimitsOrInit(r)
-	if err != nil {
+	if _, err := s.platformLimitsOrInit(r); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	allocated, err := s.db.SumUnitLimits(r.Context())
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if allocated.CPUMilli+req.CPUMilli > limits.CPUMilli || allocated.MemMi+req.MemMi > limits.MemMi || allocated.StorageGi+req.StorageGi > limits.StorageGi {
-		writeError(w, http.StatusBadRequest, "超出平台剩余可分配资源，请调整上限或先修改平台总资源")
 		return
 	}
 	if _, err := s.db.GetUnitBySlug(r.Context(), req.Slug); err == nil {
@@ -98,15 +85,22 @@ func (s *Server) handleCreateUnit(w http.ResponseWriter, r *http.Request, u *mod
 		return
 	}
 	ns := s.kube.UnitNamespace(req.Slug)
-	if err := s.kube.EnsureUnitNamespace(r.Context(), req.Name, req.Slug, ns, req.CPUMilli, req.MemMi, req.StorageGi); err != nil {
-		_ = s.kube.DeleteUnitNamespace(r.Context(), ns)
-		writeError(w, http.StatusInternalServerError, "创建单位命名空间失败: "+err.Error())
+	unit, err := s.db.ReserveCreateUnit(r.Context(), req.Name, req.Slug, ns, req.Description, req.CPUMilli, req.MemMi, req.StorageGi)
+	if err != nil {
+		var qe *db.QuotaError
+		if errors.As(err, &qe) {
+			writeError(w, http.StatusBadRequest, qe.Message)
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "创建单位失败: "+err.Error())
 		return
 	}
-	unit, err := s.db.CreateUnit(r.Context(), req.Name, req.Slug, ns, req.Description, req.CPUMilli, req.MemMi, req.StorageGi)
-	if err != nil {
+	if err := s.kube.EnsureUnitNamespace(r.Context(), req.Name, req.Slug, ns, req.CPUMilli, req.MemMi, req.StorageGi); err != nil {
 		_ = s.kube.DeleteUnitNamespace(r.Context(), ns)
-		writeError(w, http.StatusInternalServerError, "创建单位失败: "+err.Error())
+		if _, rbErr := s.db.DeleteUnitReserved(r.Context(), unit.ID); rbErr != nil {
+			log.Printf("rollback unit reservation %d: %v", unit.ID, rbErr)
+		}
+		writeError(w, http.StatusInternalServerError, "创建单位命名空间失败: "+err.Error())
 		return
 	}
 	s.db.Audit(r.Context(), u.ID, u.Username, "create_unit", unit.Name, ns)
@@ -138,12 +132,11 @@ func (s *Server) handleUpdateUnit(w http.ResponseWriter, r *http.Request, u *mod
 		writeError(w, http.StatusBadRequest, "CPU / 内存 / 存储上限必须大于 0")
 		return
 	}
-	limits, err := s.platformLimitsOrInit(r)
-	if err != nil {
+	if _, err := s.platformLimitsOrInit(r); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	updatedUnit, oldUnit, err := s.db.ReserveUpdateUnitLimits(r.Context(), id, req.Name, req.Description, req.CPUMilli, req.MemMi, req.StorageGi, req.Disabled, limits)
+	updatedUnit, oldUnit, err := s.db.ReserveUpdateUnitLimits(r.Context(), id, req.Name, req.Description, req.CPUMilli, req.MemMi, req.StorageGi, req.Disabled)
 	if err != nil {
 		var qe *db.QuotaError
 		if errors.As(err, &qe) {
@@ -170,53 +163,28 @@ func (s *Server) handleDeleteUnit(w http.ResponseWriter, r *http.Request, u *mod
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	unit, err := s.db.GetUnit(r.Context(), id)
+	unit, err := s.db.DeleteUnitReserved(r.Context(), id)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "单位不存在")
-		return
-	}
-	usage, err := s.db.UsageByUnit(r.Context(), id)
-	if err != nil {
+		var ce *db.ConflictError
+		if errors.As(err, &ce) {
+			writeError(w, http.StatusConflict, ce.Message)
+			return
+		}
+		var qe *db.QuotaError
+		if errors.As(err, &qe) {
+			writeError(w, http.StatusBadRequest, qe.Message)
+			return
+		}
+		if errors.Is(err, db.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "单位不存在")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if usage.EnvCount > 0 {
-		writeError(w, http.StatusConflict, "该单位下仍有科研环境，请先删除全部环境再删除单位")
-		return
-	}
-	storageCount, err := s.db.CountSharedStoragesByUnit(r.Context(), id)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if storageCount > 0 {
-		writeError(w, http.StatusConflict, "该单位下仍有共享存储，请先删除全部共享存储再删除单位")
-		return
-	}
-	templateCount, err := s.db.CountUnitTemplates(r.Context(), id)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if templateCount > 0 {
-		writeError(w, http.StatusConflict, "该单位下仍有本单位模板，请先删除全部本单位模板再删除单位")
-		return
-	}
-	customImageCount, err := s.db.CountCustomImagesByUnit(r.Context(), id)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if customImageCount > 0 {
-		writeError(w, http.StatusConflict, "该单位下仍有自定义镜像，请先删除全部自定义镜像再删除单位")
 		return
 	}
 	if err := s.kube.DeleteUnitNamespace(r.Context(), unit.Namespace); err != nil {
+		log.Printf("delete unit namespace %s: %v", unit.Namespace, err)
 		writeError(w, http.StatusInternalServerError, "删除单位命名空间失败: "+err.Error())
-		return
-	}
-	if err := s.db.DeleteUnit(r.Context(), id); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	s.db.Audit(r.Context(), u.ID, u.Username, "delete_unit", unit.Name, unit.Namespace)
