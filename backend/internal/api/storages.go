@@ -2,11 +2,14 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"regexp"
 	"strings"
 
+	"research-platform/backend/internal/db"
 	"research-platform/backend/internal/models"
 )
 
@@ -116,25 +119,6 @@ func (s *Server) handleCreateSharedStorage(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	userUsage, err := s.db.UsageByUser(r.Context(), unit.ID, u.ID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if userUsage.StorageGi+req.SizeGi > membership.StorageGi {
-		writeError(w, http.StatusBadRequest, "共享存储容量将超出您的个人存储上限")
-		return
-	}
-	unitUsage, err := s.db.UsageByUnit(r.Context(), unit.ID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if unitUsage.StorageGi+req.SizeGi > unit.StorageGi {
-		writeError(w, http.StatusBadRequest, "共享存储容量将超出单位存储上限，请联系平台管理员")
-		return
-	}
-
 	exists, err := s.db.SharedStorageNameExists(r.Context(), u.ID, name)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -160,7 +144,7 @@ func (s *Server) handleCreateSharedStorage(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	rec, err := s.db.CreateSharedStorage(r.Context(), &models.SharedStorage{
+	rec, err := s.db.ReserveSharedStorage(r.Context(), &models.SharedStorage{
 		UserID:    u.ID,
 		UnitID:    unit.ID,
 		Name:      name,
@@ -170,11 +154,18 @@ func (s *Server) handleCreateSharedStorage(w http.ResponseWriter, r *http.Reques
 		Scope:     "personal",
 	})
 	if err != nil {
+		var qe *db.QuotaError
+		if errors.As(err, &qe) {
+			writeError(w, http.StatusBadRequest, qe.Message)
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "保存共享存储记录失败: "+err.Error())
 		return
 	}
 	if err := s.kube.CreateSharedStoragePVC(r.Context(), unit.Namespace, pvcName, storageOwnerName(u.Username), req.SizeGi); err != nil {
-		_ = s.db.DeleteSharedStorageRow(r.Context(), rec.ID)
+		if relErr := s.db.DeleteSharedStorageReserved(r.Context(), rec.ID); relErr != nil {
+			log.Printf("rollback shared storage reservation %d: %v", rec.ID, relErr)
+		}
 		writeError(w, http.StatusInternalServerError, "创建共享存储 PVC 失败: "+err.Error())
 		return
 	}
@@ -215,8 +206,7 @@ func (s *Server) handleUpdateSharedStorage(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "共享存储只能扩容，不能缩小或保持不变")
 		return
 	}
-	membership, err := s.db.GetMembership(r.Context(), rec.UnitID, u.ID)
-	if err != nil {
+	if _, err := s.db.GetMembership(r.Context(), rec.UnitID, u.ID); err != nil {
 		writeError(w, http.StatusForbidden, "您不属于该共享存储所属单位")
 		return
 	}
@@ -229,35 +219,25 @@ func (s *Server) handleUpdateSharedStorage(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "该单位已被禁用")
 		return
 	}
-	delta := req.SizeGi - rec.SizeGi
 	oldSize := rec.SizeGi
-	userUsage, err := s.db.UsageByUser(r.Context(), rec.UnitID, u.ID)
+	reserved, _, err := s.db.ReserveSharedStorageSize(r.Context(), rec.ID, req.SizeGi)
 	if err != nil {
+		var qe *db.QuotaError
+		if errors.As(err, &qe) {
+			writeError(w, http.StatusBadRequest, qe.Message)
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if userUsage.StorageGi+delta > membership.StorageGi {
-		writeError(w, http.StatusBadRequest, "扩容后将超出您的个人存储上限")
-		return
-	}
-	unitUsage, err := s.db.UsageByUnit(r.Context(), rec.UnitID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if unitUsage.StorageGi+delta > unit.StorageGi {
-		writeError(w, http.StatusBadRequest, "扩容后将超出单位存储上限，请联系平台管理员")
-		return
-	}
+	rec = reserved
 	if err := s.kube.ResizePVC(r.Context(), rec.Namespace, rec.PVCName, req.SizeGi); err != nil {
+		if rbErr := s.db.RollbackSharedStorageSize(r.Context(), rec.ID, oldSize, req.SizeGi); rbErr != nil {
+			log.Printf("rollback shared storage size %d: %v", rec.ID, rbErr)
+		}
 		writeError(w, http.StatusInternalServerError, "扩容共享存储失败: "+err.Error())
 		return
 	}
-	if err := s.db.UpdateSharedStorageSize(r.Context(), rec.ID, req.SizeGi); err != nil {
-		writeError(w, http.StatusInternalServerError, "更新共享存储容量失败: "+err.Error())
-		return
-	}
-	rec.SizeGi = req.SizeGi
 	if status, err := s.kube.SharedStorageState(r.Context(), rec.Namespace, rec.PVCName); err == nil {
 		rec.Status = status
 	}
@@ -297,7 +277,7 @@ func (s *Server) handleDeleteSharedStorage(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, "删除共享存储 PVC 失败: "+err.Error())
 		return
 	}
-	if err := s.db.DeleteSharedStorageRow(r.Context(), rec.ID); err != nil {
+	if err := s.db.DeleteSharedStorageReserved(r.Context(), rec.ID); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -403,20 +383,6 @@ func (s *Server) handleCreateUnitSharedStorage(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, "该单位已被禁用")
 		return
 	}
-	allocatedStorage, err := s.db.SumMemberStorage(r.Context(), unit.ID, 0)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	unitSharedStorage, err := s.db.SumUnitSharedStorage(r.Context(), unit.ID, 0)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if allocatedStorage+unitSharedStorage+req.SizeGi > unit.StorageGi {
-		writeError(w, http.StatusBadRequest, "共享存储容量将超出单位可用存储配额（存储配额不可超分）")
-		return
-	}
 	exists, err := s.db.UnitSharedStorageNameExists(r.Context(), unit.ID, name)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -441,7 +407,7 @@ func (s *Server) handleCreateUnitSharedStorage(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusConflict, "生成的 PVC 名称与环境根文件系统冲突，请更换存储名称")
 		return
 	}
-	rec, err := s.db.CreateSharedStorage(r.Context(), &models.SharedStorage{
+	rec, err := s.db.ReserveSharedStorage(r.Context(), &models.SharedStorage{
 		UserID:    u.ID,
 		UnitID:    unit.ID,
 		Name:      name,
@@ -451,11 +417,18 @@ func (s *Server) handleCreateUnitSharedStorage(w http.ResponseWriter, r *http.Re
 		Scope:     "unit",
 	})
 	if err != nil {
+		var qe *db.QuotaError
+		if errors.As(err, &qe) {
+			writeError(w, http.StatusBadRequest, qe.Message)
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "保存共享存储记录失败: "+err.Error())
 		return
 	}
 	if err := s.kube.CreateSharedStoragePVC(r.Context(), unit.Namespace, pvcName, storageOwnerName("unit-"+unit.Slug), req.SizeGi); err != nil {
-		_ = s.db.DeleteSharedStorageRow(r.Context(), rec.ID)
+		if relErr := s.db.DeleteSharedStorageReserved(r.Context(), rec.ID); relErr != nil {
+			log.Printf("rollback unit shared storage reservation %d: %v", rec.ID, relErr)
+		}
 		writeError(w, http.StatusInternalServerError, "创建共享存储 PVC 失败: "+err.Error())
 		return
 	}
@@ -508,29 +481,24 @@ func (s *Server) handleUpdateUnitSharedStorage(w http.ResponseWriter, r *http.Re
 		return
 	}
 	oldSize := rec.SizeGi
-	allocatedStorage, err := s.db.SumMemberStorage(r.Context(), rec.UnitID, 0)
+	reserved, _, err := s.db.ReserveSharedStorageSize(r.Context(), rec.ID, req.SizeGi)
 	if err != nil {
+		var qe *db.QuotaError
+		if errors.As(err, &qe) {
+			writeError(w, http.StatusBadRequest, qe.Message)
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	unitSharedStorage, err := s.db.SumUnitSharedStorage(r.Context(), rec.UnitID, rec.ID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if allocatedStorage+unitSharedStorage+req.SizeGi > unit.StorageGi {
-		writeError(w, http.StatusBadRequest, "扩容后将超出单位可用存储配额（存储配额不可超分）")
-		return
-	}
+	rec = reserved
 	if err := s.kube.ResizePVC(r.Context(), rec.Namespace, rec.PVCName, req.SizeGi); err != nil {
+		if rbErr := s.db.RollbackSharedStorageSize(r.Context(), rec.ID, oldSize, req.SizeGi); rbErr != nil {
+			log.Printf("rollback unit shared storage size %d: %v", rec.ID, rbErr)
+		}
 		writeError(w, http.StatusInternalServerError, "扩容共享存储失败: "+err.Error())
 		return
 	}
-	if err := s.db.UpdateSharedStorageSize(r.Context(), rec.ID, req.SizeGi); err != nil {
-		writeError(w, http.StatusInternalServerError, "更新共享存储容量失败: "+err.Error())
-		return
-	}
-	rec.SizeGi = req.SizeGi
 	if status, err := s.kube.SharedStorageState(r.Context(), rec.Namespace, rec.PVCName); err == nil {
 		rec.Status = status
 	}
@@ -570,7 +538,7 @@ func (s *Server) handleDeleteUnitSharedStorage(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusInternalServerError, "删除共享存储 PVC 失败: "+err.Error())
 		return
 	}
-	if err := s.db.DeleteSharedStorageRow(r.Context(), rec.ID); err != nil {
+	if err := s.db.DeleteSharedStorageReserved(r.Context(), rec.ID); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

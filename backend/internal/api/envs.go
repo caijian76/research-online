@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"path"
@@ -10,6 +12,7 @@ import (
 	"time"
 
 	"research-platform/backend/internal/auth"
+	"research-platform/backend/internal/db"
 	"research-platform/backend/internal/kube"
 	"research-platform/backend/internal/models"
 )
@@ -18,7 +21,9 @@ func (s *Server) syncEnv(r *http.Request, e *models.Environment) {
 	status, msg := s.kube.SyncEnvironment(r.Context(), e)
 	// 超限驱逐视同被动停止，同步 desired_state 以释放 CPU/内存配额。
 	if status == "evicted" && e.DesiredState == "running" {
-		_ = s.db.UpdateEnvDesired(r.Context(), e.ID, "stopped")
+		if err := s.db.ReleaseEnvironmentCompute(r.Context(), e.ID); err != nil {
+			log.Printf("release environment compute %d: %v", e.ID, err)
+		}
 		e.DesiredState = "stopped"
 	}
 	if status != e.Status || msg != e.StatusMessage {
@@ -443,33 +448,8 @@ func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
-	userLimitCPU, userLimitMem, userLimitStorage := unit.CPUMilli, unit.MemMi, unit.StorageGi
-	if membership.CPUMilli > 0 || membership.MemMi > 0 || membership.StorageGi > 0 {
-		userLimitCPU, userLimitMem, userLimitStorage = membership.CPUMilli, membership.MemMi, membership.StorageGi
-	} else {
+	if membership.CPUMilli <= 0 && membership.MemMi <= 0 && membership.StorageGi <= 0 {
 		writeError(w, http.StatusForbidden, "二级管理员尚未为您分配资源上限")
-		return
-	}
-	userUsage, err := s.db.UsageByUser(r.Context(), unit.ID, u.ID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if cpu > userLimitCPU || mem > userLimitMem {
-		writeError(w, http.StatusBadRequest, "单个环境的 CPU / 内存不能超过您的个人资源上限")
-		return
-	}
-	if mode && userUsage.StorageGi+storage > userLimitStorage {
-		writeError(w, http.StatusBadRequest, "全部环境的存储总量将超出您的个人存储上限")
-		return
-	}
-	unitUsage, err := s.db.UsageByUnit(r.Context(), unit.ID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if mode && unitUsage.StorageGi+storage > unit.StorageGi {
-		writeError(w, http.StatusBadRequest, "单位全部环境的存储总量将超出单位存储上限，请联系平台管理员")
 		return
 	}
 
@@ -706,15 +686,22 @@ func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request,
 		TemplateCoder:      &tpl.CoderEnabled,
 		TemplateJupyter:    &tpl.JupyterEnabled,
 	}
-	env, err = s.db.CreateEnvironment(r.Context(), env)
+	env, err = s.db.ReserveEnvironment(r.Context(), env)
 	if err != nil {
+		var qe *db.QuotaError
+		if errors.As(err, &qe) {
+			writeError(w, http.StatusBadRequest, qe.Message)
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "保存环境记录失败: "+err.Error())
 		return
 	}
 	sshPort, vncPort, err := s.kube.CreateEnvironment(r.Context(), env, sshPass, vncPass)
 	if err != nil {
 		_ = s.kube.DeleteEnvironmentResources(r.Context(), env)
-		_ = s.db.DeleteEnvironmentRow(r.Context(), env.ID)
+		if relErr := s.db.DeleteEnvironmentReserved(r.Context(), env.ID); relErr != nil {
+			log.Printf("rollback environment reservation %d: %v", env.ID, relErr)
+		}
 		writeError(w, http.StatusInternalServerError, "创建科研环境失败: "+err.Error())
 		return
 	}
@@ -836,10 +823,10 @@ func (s *Server) handleUpdateEnvironment(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusNotFound, "环境所属用户不存在")
 		return
 	}
-	limitCPU, limitMem, limitStorage := unit.CPUMilli, unit.MemMi, unit.StorageGi
+	limitCPU, limitMem, _ := unit.CPUMilli, unit.MemMi, unit.StorageGi
 	if m, mErr := s.db.GetMembership(r.Context(), env.UnitID, env.UserID); mErr == nil {
 		if m.CPUMilli > 0 || m.MemMi > 0 || m.StorageGi > 0 {
-			limitCPU, limitMem, limitStorage = m.CPUMilli, m.MemMi, m.StorageGi
+			limitCPU, limitMem = m.CPUMilli, m.MemMi
 		} else if !owner.IsPlatformAdmin {
 			writeError(w, http.StatusBadRequest, "二级管理员尚未为该用户分配资源上限")
 			return
@@ -850,32 +837,6 @@ func (s *Server) handleUpdateEnvironment(w http.ResponseWriter, r *http.Request,
 	}
 	if req.CPUMilli > limitCPU || req.MemMi > limitMem {
 		writeError(w, http.StatusBadRequest, "单个环境的 CPU / 内存不能超过所属用户的个人资源上限")
-		return
-	}
-	userUsage, err := s.db.UsageByUser(r.Context(), env.UnitID, env.UserID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	unitUsage, err := s.db.UsageByUnit(r.Context(), env.UnitID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	otherUserStorage := userUsage.StorageGi - env.StorageGi
-	if otherUserStorage < 0 {
-		otherUserStorage = 0
-	}
-	otherUnitStorage := unitUsage.StorageGi - env.StorageGi
-	if otherUnitStorage < 0 {
-		otherUnitStorage = 0
-	}
-	if env.RootPV && otherUserStorage+storage > limitStorage {
-		writeError(w, http.StatusBadRequest, "全部环境的存储总量将超出所属用户的个人存储上限")
-		return
-	}
-	if env.RootPV && otherUnitStorage+storage > unit.StorageGi {
-		writeError(w, http.StatusBadRequest, "单位全部环境的存储总量将超出单位存储上限")
 		return
 	}
 
@@ -1105,18 +1066,27 @@ func (s *Server) handleUpdateEnvironment(w http.ResponseWriter, r *http.Request,
 		}
 	}
 
-	if env.RootPV && storage > env.StorageGi {
+	oldStorage := env.StorageGi
+	message := "环境配置已更新，启动后生效"
+	if err := s.db.UpdateEnvironmentConfigReserved(r.Context(), env.ID, name, req.CPUMilli, req.MemMi, storage, graphical, coderEnabled, jupyterEnabled, shmEnabled, shmMi,
+		vncService, vncContainerPort, coderService, coderPort, jupyterService, jupyterPort, sshEnc, vncEnc, coderEnc, jupyterEnc, message, services,
+		sharedStorageID, sharedPVCName, sharedMountPath, sharedReadOnly); err != nil {
+		var qe *db.QuotaError
+		if errors.As(err, &qe) {
+			writeError(w, http.StatusBadRequest, qe.Message)
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if env.RootPV && storage > oldStorage {
 		if err := s.kube.ResizePVC(r.Context(), env.Namespace, env.PVCName, storage); err != nil {
+			if rbErr := s.db.RollbackEnvironmentStorage(r.Context(), env.ID, oldStorage, storage); rbErr != nil {
+				log.Printf("rollback environment storage %d: %v", env.ID, rbErr)
+			}
 			writeError(w, http.StatusInternalServerError, "存储扩容失败: "+err.Error())
 			return
 		}
-	}
-	message := "环境配置已更新，启动后生效"
-	if err := s.db.UpdateEnvironmentConfig(r.Context(), env.ID, name, req.CPUMilli, req.MemMi, storage, graphical, coderEnabled, jupyterEnabled, shmEnabled, shmMi,
-		vncService, vncContainerPort, coderService, coderPort, jupyterService, jupyterPort, sshEnc, vncEnc, coderEnc, jupyterEnc, message, services,
-		sharedStorageID, sharedPVCName, sharedMountPath, sharedReadOnly); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
 	}
 	_ = s.db.UpdateEnvNodePorts(r.Context(), env.ID, env.NodePortSSH, vncNodePort, coderNodePort, jupyterNodePort)
 	env.Name = name
@@ -1185,8 +1155,10 @@ func (s *Server) handleStopEnvironment(w http.ResponseWriter, r *http.Request, u
 	if !env.RootPV {
 		stopMsg = "环境已停止，临时环境数据不保留。"
 	}
-	_ = s.db.UpdateEnvDesired(r.Context(), env.ID, "stopped")
-	_ = s.db.UpdateEnvStatus(r.Context(), env.ID, "stopped", stopMsg)
+	if err := s.db.MarkEnvironmentStopped(r.Context(), env.ID, stopMsg); err != nil {
+		writeError(w, http.StatusInternalServerError, "更新环境停止状态失败: "+err.Error())
+		return
+	}
 	env.DesiredState = "stopped"
 	env.Status = "stopped"
 	env.StatusMessage = stopMsg
@@ -1199,11 +1171,21 @@ func (s *Server) handleStartEnvironment(w http.ResponseWriter, r *http.Request, 
 	if env == nil {
 		return
 	}
-	if err := s.checkRunningCapacity(r.Context(), env); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	reservedEnv, reserved, err := s.db.ReserveEnvironmentStart(r.Context(), env.ID)
+	if err != nil {
+		var qe *db.QuotaError
+		if errors.As(err, &qe) {
+			writeError(w, http.StatusBadRequest, qe.Message)
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "校验启动配额失败: "+err.Error())
 		return
 	}
+	env = reservedEnv
 	if err := s.applyEphemeralStorage(r.Context(), env); err != nil {
+		if reserved {
+			_ = s.db.RollbackEnvironmentStart(r.Context(), env.ID)
+		}
 		writeError(w, http.StatusInternalServerError, "读取临时存储上限失败: "+err.Error())
 		return
 	}
@@ -1216,12 +1198,20 @@ func (s *Server) handleStartEnvironment(w http.ResponseWriter, r *http.Request, 
 	coderPass, _ := s.auth.Decrypt(env.CoderPasswordEnc)
 	jupyterPass, _ := s.auth.Decrypt(env.JupyterPasswordEnc)
 	if err := s.kube.EnsureServicesAndPod(r.Context(), env, sshPass, vncPass, coderPass, jupyterPass); err != nil {
+		if reserved {
+			if rbErr := s.db.RollbackEnvironmentStart(r.Context(), env.ID); rbErr != nil {
+				log.Printf("rollback start reservation %d: %v", env.ID, rbErr)
+			}
+		}
 		writeError(w, http.StatusInternalServerError, "启动环境失败: "+err.Error())
 		return
 	}
-	_ = s.db.UpdateEnvDesired(r.Context(), env.ID, "running")
-	_ = s.db.UpdateEnvNodePorts(r.Context(), env.ID, env.NodePortSSH, env.NodePortVNC, env.NodePortCoder, env.NodePortJupyter)
-	_ = s.db.UpdateEnvStatus(r.Context(), env.ID, "starting", "环境启动中")
+	if err := s.db.ConfirmEnvironmentStarted(r.Context(), env.ID, "环境启动中"); err != nil {
+		log.Printf("confirm environment started %d: %v", env.ID, err)
+	}
+	if err := s.db.UpdateEnvNodePorts(r.Context(), env.ID, env.NodePortSSH, env.NodePortVNC, env.NodePortCoder, env.NodePortJupyter); err != nil {
+		log.Printf("update env node ports %d: %v", env.ID, err)
+	}
 	s.db.Audit(r.Context(), u.ID, u.Username, "start_environment", env.Name, env.Namespace+"/"+env.PodName)
 	status, msg := s.kube.PodState(r.Context(), env)
 	_ = s.db.UpdateEnvStatus(r.Context(), env.ID, status, msg)
@@ -1234,11 +1224,21 @@ func (s *Server) handleRestartEnvironment(w http.ResponseWriter, r *http.Request
 	if env == nil {
 		return
 	}
-	if err := s.checkRunningCapacity(r.Context(), env); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	reservedEnv, reserved, err := s.db.ReserveEnvironmentStart(r.Context(), env.ID)
+	if err != nil {
+		var qe *db.QuotaError
+		if errors.As(err, &qe) {
+			writeError(w, http.StatusBadRequest, qe.Message)
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "校验启动配额失败: "+err.Error())
 		return
 	}
+	env = reservedEnv
 	if err := s.applyEphemeralStorage(r.Context(), env); err != nil {
+		if reserved {
+			_ = s.db.RollbackEnvironmentStart(r.Context(), env.ID)
+		}
 		writeError(w, http.StatusInternalServerError, "读取临时存储上限失败: "+err.Error())
 		return
 	}
@@ -1253,11 +1253,18 @@ func (s *Server) handleRestartEnvironment(w http.ResponseWriter, r *http.Request
 	ctx, cancel := ctxWithTimeout(r, 40*time.Second)
 	defer cancel()
 	if err := s.kube.RestartEnvironment(ctx, env, sshPass, vncPass, coderPass, jupyterPass); err != nil {
+		if reserved {
+			if rbErr := s.db.RollbackEnvironmentStart(r.Context(), env.ID); rbErr != nil {
+				log.Printf("rollback restart reservation %d: %v", env.ID, rbErr)
+			}
+		}
 		_ = s.db.UpdateEnvStatus(r.Context(), env.ID, "error", "重启失败: "+err.Error())
 		writeError(w, http.StatusInternalServerError, "重启环境失败: "+err.Error())
 		return
 	}
-	_ = s.db.UpdateEnvDesired(r.Context(), env.ID, "running")
+	if err := s.db.ConfirmEnvironmentStarted(r.Context(), env.ID, "环境启动中"); err != nil {
+		log.Printf("confirm environment restarted %d: %v", env.ID, err)
+	}
 	_ = s.db.UpdateEnvNodePorts(r.Context(), env.ID, env.NodePortSSH, env.NodePortVNC, env.NodePortCoder, env.NodePortJupyter)
 	status, msg := s.kube.PodState(r.Context(), env)
 	_ = s.db.UpdateEnvStatus(r.Context(), env.ID, status, msg)
@@ -1284,48 +1291,6 @@ func (s *Server) applyEphemeralStorage(ctx context.Context, env *models.Environm
 	return nil
 }
 
-// checkRunningCapacity ensures starting a stopped environment will not push the
-// owner's or the unit's running pod requests over their limits.
-func (s *Server) checkRunningCapacity(ctx context.Context, env *models.Environment) error {
-	// 已驱逐但尚未同步 desired_state 的环境也要重新校验容量。
-	if env.DesiredState == "running" && env.Status != "evicted" {
-		return nil
-	}
-	unit, err := s.db.GetUnit(ctx, env.UnitID)
-	if err != nil {
-		return fmt.Errorf("单位不存在")
-	}
-	owner, err := s.db.GetUserByID(ctx, env.UserID)
-	if err != nil {
-		return fmt.Errorf("环境所属用户不存在")
-	}
-	membership, mErr := s.db.GetMembership(ctx, env.UnitID, env.UserID)
-	limitCPU, limitMem := unit.CPUMilli, unit.MemMi
-	if mErr == nil && (membership.CPUMilli > 0 || membership.MemMi > 0 || membership.StorageGi > 0) {
-		limitCPU, limitMem = membership.CPUMilli, membership.MemMi
-	} else if !owner.IsPlatformAdmin {
-		return fmt.Errorf("二级管理员尚未为该用户分配资源上限")
-	}
-	if env.CPUMilli > limitCPU || env.MemMi > limitMem {
-		return fmt.Errorf("该环境的 CPU / 内存已超过所属用户的个人资源上限，请联系二级管理员调整")
-	}
-	userUsage, err := s.db.UsageByUser(ctx, env.UnitID, env.UserID)
-	if err != nil {
-		return err
-	}
-	if userUsage.CPUMilli+env.CPUMilli > limitCPU || userUsage.MemMi+env.MemMi > limitMem {
-		return fmt.Errorf("运行中的 CPU / 内存将超出该用户的个人资源上限，请先停止该用户的其他环境")
-	}
-	unitUsage, err := s.db.UsageByUnit(ctx, env.UnitID)
-	if err != nil {
-		return err
-	}
-	if unitUsage.CPUMilli+env.CPUMilli > unit.CPUMilli || unitUsage.MemMi+env.MemMi > unit.MemMi {
-		return fmt.Errorf("运行中的 CPU / 内存将超出单位的资源上限，请联系单位系统管理员，停止其他环境")
-	}
-	return nil
-}
-
 func (s *Server) handleDeleteEnvironment(w http.ResponseWriter, r *http.Request, u *models.User) {
 	env := s.getEnvForAction(w, r, u)
 	if env == nil {
@@ -1346,7 +1311,7 @@ func (s *Server) handleDeleteEnvironment(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusInternalServerError, "删除环境资源失败: "+err.Error())
 		return
 	}
-	if err := s.db.DeleteEnvironmentRow(r.Context(), env.ID); err != nil {
+	if err := s.db.DeleteEnvironmentReserved(r.Context(), env.ID); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
