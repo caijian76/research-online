@@ -315,17 +315,19 @@
 | `GET /api/admin/audit-logs` | query：`page`(≥1)、`page_size`(默认 20，≤500)、`username`、`action`、`keyword`、`from`、`to`(RFC3339) | `{items: AuditLog[], total, page, page_size}` |
 | `DELETE /api/admin/audit-logs` | query：`days`(默认 7，1–3650)、`dry_run=1` | dry_run：`{days, cutoff, count, dry_run:true}`；实际删除：`{days, cutoff, deleted}` |
 
-## 8.1 自定义镜像（平台管理员 / 二级管理员）
+## 8.1 自定义镜像（查看/管理：平台管理员；创建：二级管理员）
 
 | 接口 | 请求 | 响应 |
 |---|---|---|
 | `GET /api/custom-images` | query：`status` 可选 | `CustomImage[]`；平台管理员看全部，二级管理员看本单位创建的镜像 |
 | `GET /api/custom-images/{id}` | — | `CustomImage` |
-| `GET /api/custom-images/source-snapshots` | — | `SourceSnapshot[]`（已就绪、可制作的 RootPV 环境快照） |
-| `POST /api/custom-images` | `{snapshot_id, name, description, tag, confirm_publication}` | 202 `CustomImage`（status=queued，后台 Job 异步制作） |
+| `GET /api/custom-images/source-snapshots` | — | `SourceSnapshot[]`（已就绪、可制作的 RootPV 环境快照；仅二级管理员，仅返回本单位快照） |
+| `POST /api/custom-images` | `{snapshot_id, name, description, tag, confirm_publication}` | 202 `CustomImage`（status=queued，后台 Job 异步制作；仅快照所属单位的二级管理员，平台管理员返回 403） |
 | `POST /api/custom-images/{id}/retire` | — | `CustomImage`（下架；被模板引用时 409） |
 | `POST /api/custom-images/{id}/republish` | — | `CustomImage`（重新上架；仅 `retired` 状态可用） |
 | `DELETE /api/custom-images/{id}` | — | `CustomImage`（物理删除；被模板或环境引用时 409；tag 永久不可复用） |
+
+平台管理员仍可查看全部自定义镜像、下架/上架/删除镜像以及在平台模板中绑定镜像，但不能创建新镜像（构建会消耗来源单位命名空间的预留资源）。
 
 模板接口新增 `custom_image_id`：选择自定义镜像时由后端把 `image` 固定为镜像 digest，同时返回 `image_display`（`repository:tag`）用于页面展示；环境创建时 `image` 保存外部镜像 tag 地址或自定义镜像的 `repository:tag`，Pod 按该引用拉取镜像，同时记录解析后的 digest 供后续制作自定义镜像使用。
 

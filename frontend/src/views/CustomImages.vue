@@ -5,7 +5,7 @@
         <h2 class="page-title">自定义镜像</h2>
         <p class="page-sub">从环境的已就绪快照制作完整独立镜像，保存到本地私有仓库；镜像可被容器模板引用</p>
       </div>
-      <el-button type="primary" @click="openCreate"><el-icon><Plus /></el-icon>&nbsp;从快照制作镜像</el-button>
+      <el-button v-if="canCreate" type="primary" @click="openCreate"><el-icon><Plus /></el-icon>&nbsp;从快照制作镜像</el-button>
     </div>
 
     <div class="panel">
@@ -139,8 +139,11 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '@/api'
 import { onEvent } from '@/ws'
+import { useAuth } from '@/stores/auth'
 import { gi, fmtTime } from '@/utils'
 
+const auth = useAuth()
+const canCreate = computed(() => !auth.isAdmin && auth.unitAdminUnits.length > 0)
 const images = ref([])
 const excludedDirs = ['/tmp', '/run', '/dev', '/proc', '/sys', '/var/tmp', '/var/log', '/var/cache', '/root/.ssh', '/root/.cache', '/lost+found']
 const excludedFiles = ['/root/.bash_history', '/root/.zsh_history', '/etc/hostname', '/etc/hosts', '/etc/resolv.conf', '/etc/ssh/ssh_host_*']

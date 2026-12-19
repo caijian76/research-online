@@ -49,6 +49,29 @@ func (s *Server) imageManageScope(w http.ResponseWriter, r *http.Request, u *mod
 	return false, units, true
 }
 
+func (s *Server) imageCreateScope(w http.ResponseWriter, r *http.Request, u *models.User) ([]int64, bool) {
+	if u.IsPlatformAdmin {
+		writeError(w, http.StatusForbidden, "平台管理员不属于二级单位，不能创建自定义镜像，请由快照所属单位的二级管理员创建")
+		return nil, false
+	}
+	ms, err := s.db.ListUserMemberships(r.Context(), u.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return nil, false
+	}
+	var units []int64
+	for _, m := range ms {
+		if m.Role == "unit_admin" {
+			units = append(units, m.UnitID)
+		}
+	}
+	if len(units) == 0 {
+		writeError(w, http.StatusForbidden, "需要二级管理员权限")
+		return nil, false
+	}
+	return units, true
+}
+
 func containsUnit(units []int64, id int64) bool {
 	for _, u := range units {
 		if u == id {
@@ -102,11 +125,11 @@ func (s *Server) handleGetCustomImage(w http.ResponseWriter, r *http.Request, u 
 }
 
 func (s *Server) handleListImageSourceSnapshots(w http.ResponseWriter, r *http.Request, u *models.User) {
-	all, units, ok := s.imageManageScope(w, r, u)
+	units, ok := s.imageCreateScope(w, r, u)
 	if !ok {
 		return
 	}
-	list, err := s.db.ListSourceSnapshots(r.Context(), all, units)
+	list, err := s.db.ListSourceSnapshots(r.Context(), false, units)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -126,7 +149,7 @@ func (s *Server) handleCreateCustomImage(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusServiceUnavailable, "自定义镜像仓库未配置")
 		return
 	}
-	all, units, ok := s.imageManageScope(w, r, u)
+	units, ok := s.imageCreateScope(w, r, u)
 	if !ok {
 		return
 	}
@@ -173,7 +196,7 @@ func (s *Server) handleCreateCustomImage(w http.ResponseWriter, r *http.Request,
 		}
 		return
 	}
-	if !all && !containsUnit(units, src.UnitID) {
+	if !containsUnit(units, src.UnitID) {
 		writeError(w, http.StatusForbidden, "无权使用该快照制作镜像")
 		return
 	}
@@ -201,11 +224,7 @@ func (s *Server) handleCreateCustomImage(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusBadRequest, "环境镜像未固定为 digest，无法制作镜像")
 		return
 	}
-	var ownerUnitID *int64
-	if !u.IsPlatformAdmin {
-		id := src.UnitID
-		ownerUnitID = &id
-	}
+	ownerUnitID := src.UnitID
 	img := &models.CustomImage{
 		Name:               req.Name,
 		Description:        req.Description,
@@ -222,7 +241,7 @@ func (s *Server) handleCreateCustomImage(w http.ResponseWriter, r *http.Request,
 		SourceEnvPodName:   src.PodName,
 		SourceTemplateID:   src.TemplateID,
 		SourceTemplateName: src.TemplateName,
-		OwnerUnitID:        ownerUnitID,
+		OwnerUnitID:        &ownerUnitID,
 		CreatedBy:          u.ID,
 		CreatedByName:      u.Username,
 	}
