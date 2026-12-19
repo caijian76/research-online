@@ -22,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
@@ -50,6 +51,7 @@ const (
 type Client struct {
 	cs                 kubernetes.Interface
 	dyn                dynamic.Interface
+	disc               discovery.DiscoveryInterface
 	cfg                *rest.Config
 	storageClass       string
 	sharedStorageClass string
@@ -139,6 +141,10 @@ func New(storageClass, sharedStorageClass, publicHost, unitNSPrefix string) (*Cl
 	if err != nil {
 		return nil, err
 	}
+	disc, err := discovery.NewDiscoveryClientForConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
 	// 共享 informer：只缓存本平台的环境 Pod（带 research-platform=true label），
 	// 所有 Pod 状态读走本地 lister，避免列表页对 apiserver 的 N+1 直连请求。
 	factory := informers.NewSharedInformerFactoryWithOptions(cs, 5*time.Minute,
@@ -147,7 +153,7 @@ func New(storageClass, sharedStorageClass, publicHost, unitNSPrefix string) (*Cl
 		}))
 	podInf := factory.Core().V1().Pods()
 	return &Client{
-		cs: cs, dyn: dyn, cfg: cfg, storageClass: storageClass, sharedStorageClass: sharedStorageClass, publicHost: publicHost, unitNSPrefix: unitNSPrefix,
+		cs: cs, dyn: dyn, disc: disc, cfg: cfg, storageClass: storageClass, sharedStorageClass: sharedStorageClass, publicHost: publicHost, unitNSPrefix: unitNSPrefix,
 		podFactory: factory, podLister: podInf.Lister(), podInformer: podInf.Informer(),
 	}, nil
 }
@@ -1086,6 +1092,10 @@ func (c *Client) snapshotClassFor(ctx context.Context, pvc *corev1.PersistentVol
 	if pvc.Spec.StorageClassName != nil && *pvc.Spec.StorageClassName != "" {
 		scName = *pvc.Spec.StorageClassName
 	}
+	return c.snapshotClassForStorageClass(ctx, scName)
+}
+
+func (c *Client) snapshotClassForStorageClass(ctx context.Context, scName string) (string, error) {
 	driver := ""
 	if scName != "" {
 		if sc, err := c.cs.StorageV1().StorageClasses().Get(ctx, scName, metav1.GetOptions{}); err == nil {

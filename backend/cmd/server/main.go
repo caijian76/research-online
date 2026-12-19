@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -53,6 +54,12 @@ func main() {
 	if err != nil {
 		log.Fatalf("init kubernetes client: %v", err)
 	}
+	checkCtx, checkCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	if err := checkStartupDependencies(checkCtx, database, kc); err != nil {
+		checkCancel()
+		log.Fatalf("startup dependency check failed: %v", err)
+	}
+	checkCancel()
 	// 启动共享 informer 并等待初始缓存同步，确保对外服务时 lister 已就绪。
 	informerStop := make(chan struct{})
 	if err := kc.StartInformers(informerStop); err != nil {
@@ -93,6 +100,20 @@ func main() {
 	defer shutdownCancel()
 	_ = srv.Shutdown(shutdownCtx)
 	log.Printf("bye")
+}
+
+func checkStartupDependencies(ctx context.Context, database *db.DB, kc *kube.Client) error {
+	var errs []error
+	if err := database.Ping(ctx); err != nil {
+		log.Printf("startup dependency check failed: database: %v", err)
+		errs = append(errs, fmt.Errorf("database: %w", err))
+	} else {
+		log.Printf("startup dependency check ok: database")
+	}
+	if err := kc.CheckDependencies(ctx); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
 func reconcileOrphanEnvironments(parent context.Context, database *db.DB, kc *kube.Client) {
