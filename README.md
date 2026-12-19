@@ -233,7 +233,7 @@ http://<NodeIP>:30080
 
 本仓库的容器包为 **public**，集群可匿名拉取，无需 `imagePullSecrets`。首次发布构建器镜像后，请到 GitHub Packages 确认 `research-platform-image-builder` 包同样为 public；若为 Private，需要让各单位命名空间的构建 Pod 具备 GHCR pull secret。
 
-镜像标签的用途：`latest` 与 `0.7.3` / `0.7` 这类标签只在发版时产生，适合稳定部署；`sha-<提交>` 不可变，适合精确回溯。`deploy/03-backend.yaml` 当前使用 `0.7.3` 并配 `imagePullPolicy: IfNotPresent`。旧的 `edge` / `main` 标签来自先前"每次 push 都构建"的配置，已停止更新，不要继续引用。
+镜像标签的用途：`latest` 与 `0.7.4` / `0.7` 这类标签只在发版时产生，适合稳定部署；`sha-<提交>` 不可变，适合精确回溯。`deploy/03-backend.yaml` 当前使用 `0.7.4` 并配 `imagePullPolicy: IfNotPresent`。旧的 `edge` / `main` 标签来自先前"每次 push 都构建"的配置，已停止更新，不要继续引用。
 
 > 若把包可见性改为 Private，才需要创建 pull secret：`kubectl -n research-system create secret docker-registry ghcr-pull --docker-server=ghcr.io --docker-username=<GitHub 用户名> --docker-password=<带 read:packages 权限的 PAT>`，并在清单中补 `imagePullSecrets: [{name: ghcr-pull}]`。
 
@@ -268,7 +268,7 @@ http://<NodeIP>:30080
 | `CUSTOM_IMAGES_ENABLED` | `false` | 是否启用自定义镜像制作（`deploy` 清单默认设为 `true`） |
 | `CUSTOM_IMAGE_REGISTRY` | `sealos.hub:5000` | 自定义镜像私有仓库地址 |
 | `CUSTOM_IMAGE_REPOSITORY` | `research-platform/custom-images` | 自定义镜像仓库路径 |
-| `CUSTOM_IMAGE_BUILDER_IMAGE` | `ghcr.io/caijian76/research-platform-image-builder:0.7.3` | 镜像构建 Job 使用的构建器镜像（与后端版本一致） |
+| `CUSTOM_IMAGE_BUILDER_IMAGE` | `ghcr.io/caijian76/research-platform-image-builder:0.7.4` | 镜像构建 Job 使用的构建器镜像（与后端版本一致） |
 | `CUSTOM_IMAGE_REGISTRY_INSECURE` | `true` | 是否允许以 HTTP / 跳过 TLS 访问自定义镜像仓库 |
 | `CUSTOM_IMAGE_REGISTRY_AUTH_FILE` | 空 | 后端容器内仓库凭证文件路径（`deploy` 清单为 `/etc/registry-auth/config.json`） |
 | `CUSTOM_IMAGE_REGISTRY_ALIAS_HOST` | 仓库主机名（不含端口） | 集群内访问仓库时用于 hosts 映射的主机名 |
