@@ -69,22 +69,35 @@
         <el-alert type="info" :closable="false" show-icon style="margin-bottom: 14px"
           title="制作使用快照克隆出的临时 PVC，不会影响运行中的环境；快照创建时环境需处于停止状态。" />
         <div class="tpl-field tpl-single">
-          <div class="tpl-label">容器模板</div>
-          <el-select v-model="form.template_id" placeholder="选择模板以筛选快照" style="width: 100%" @change="onTemplateChange">
-            <el-option v-for="t in rootPVTemplates" :key="t.id" :label="t.name" :value="t.id" />
+          <div class="tpl-label">容器模板（可选筛选）</div>
+          <el-select v-model="form.template_id" placeholder="全部模板" clearable style="width: 100%" @change="onTemplateChange">
+            <el-option v-for="t in templateOptions" :key="t.id" :value="t.id"
+              :label="t.available ? t.name : `${t.name}（模板已停用或已删除）`">
+              <div class="tpl-option-row">
+                <span>{{ t.name }}（{{ t.count }}）</span>
+                <span v-if="!t.available" class="hint-warn small">模板已停用或已删除</span>
+              </div>
+            </el-option>
           </el-select>
+          <div class="tpl-hint" style="margin-top: 6px">仅用于筛选快照；镜像归属的模板由所选快照自动确定。</div>
         </div>
         <div class="tpl-field tpl-single">
           <div class="tpl-label">环境快照</div>
           <el-select v-model="form.snapshot_id" placeholder="选择已就绪的 RootPV 环境快照" style="width: 100%" filterable :loading="loadingSources">
-            <el-option v-for="s in templateSources" :key="s.snapshot_id" :value="s.snapshot_id"
-              :disabled="!s.buildable" :label="`${s.snapshot_name} · ${s.env_name}${s.buildable ? '' : '（不可用）'}`" />
+            <el-option v-for="s in filteredSources" :key="s.snapshot_id" :value="s.snapshot_id"
+              :disabled="!s.buildable" :label="`${s.snapshot_name} · ${s.env_name} · ${s.template_name || '模板已删除'}${s.buildable ? '' : '（不可用）'}`">
+              <div class="tpl-option-row">
+                <span>{{ s.snapshot_name }} · {{ s.env_name }}</span>
+                <span class="muted small">{{ s.template_name || '模板已删除' }}</span>
+              </div>
+            </el-option>
           </el-select>
-          <div v-if="!loadingSources && !templateSources.length" class="tpl-hint hint-warn" style="margin-top: 6px">
-            该模板下暂无已就绪的 RootPV 环境快照。请先停止环境并创建快照。
+          <div v-if="!loadingSources && !filteredSources.length" class="tpl-hint hint-warn" style="margin-top: 6px">
+            {{ form.template_id ? '该模板下暂无' : '本团队暂无' }}已就绪的 RootPV 环境快照。请先停止环境并创建快照。
           </div>
           <div v-if="selectedSource" class="source-card">
             <div>来源环境：<b>{{ selectedSource.env_name }}</b>（{{ selectedSource.unit_name || '-' }} / {{ selectedSource.username || '-' }}）</div>
+            <div>来源模板：{{ selectedSource.template_name || '模板已删除' }}<span v-if="!enabledTemplateIds.has(selectedSource.template_id)" class="hint-warn">（已停用或已删除，不影响制作）</span></div>
             <div>快照时间：{{ fmtTime(selectedSource.created_at) }} · 大小：{{ giB(selectedSource.size_bytes) }}</div>
             <div class="mono small break">基础镜像：{{ selectedSource.image }}</div>
             <div v-if="!selectedSource.buildable" class="hint-warn">{{ selectedSource.build_block_reason }}</div>
@@ -155,8 +168,30 @@ const dialog = ref(false)
 const creating = ref(false)
 const form = reactive({ template_id: null, snapshot_id: null, name: '', tag: '', description: '', confirm_publication: false })
 
-const rootPVTemplates = computed(() => templates.value.filter((t) => t.rootpv))
-const templateSources = computed(() => sources.value.filter((s) => s.template_id === form.template_id))
+const enabledTemplateIds = computed(() => new Set(templates.value.map((t) => t.id)))
+// 筛选项由快照自身推导，避免来源模板被停用或删除后其快照无法选择
+const templateOptions = computed(() => {
+  const map = new Map()
+  for (const s of sources.value) {
+    let item = map.get(s.template_id)
+    if (!item) {
+      item = {
+        id: s.template_id,
+        name: s.template_name || `模板 #${s.template_id}`,
+        count: 0,
+        available: enabledTemplateIds.value.has(s.template_id)
+      }
+      map.set(s.template_id, item)
+    }
+    item.count += 1
+  }
+  return [...map.values()].sort((a, b) => (a.available === b.available ? 0 : a.available ? -1 : 1) || a.name.localeCompare(b.name, 'zh'))
+})
+const filteredSources = computed(() => {
+  const id = form.template_id
+  if (id === '' || id === null || id === undefined) return sources.value
+  return sources.value.filter((s) => s.template_id === id)
+})
 const selectedSource = computed(() => sources.value.find((s) => s.snapshot_id === form.snapshot_id))
 
 const statusMap = {
@@ -207,8 +242,7 @@ async function openCreate() {
   try {
     await Promise.all([loadTemplates(), loadSources()])
   } catch { return }
-  const first = rootPVTemplates.value[0]
-  form.template_id = first?.id ?? null
+  form.template_id = null
   form.snapshot_id = null
   form.name = ''
   form.tag = `img-${Date.now().toString(36)}`
@@ -218,11 +252,12 @@ async function openCreate() {
 }
 
 function onTemplateChange() {
-  form.snapshot_id = null
+  if (form.snapshot_id && !filteredSources.value.some((s) => s.snapshot_id === form.snapshot_id)) {
+    form.snapshot_id = null
+  }
 }
 
 async function create() {
-  if (!form.template_id) return ElMessage.warning('请选择容器模板')
   if (!form.snapshot_id) return ElMessage.warning('请选择环境快照')
   if (!form.name.trim()) return ElMessage.warning('请填写镜像名称')
   if (!form.tag.trim()) return ElMessage.warning('请填写镜像 tag')
@@ -290,6 +325,7 @@ onBeforeUnmount(() => off())
 .tpl-hint { font-size: 12px; color: var(--el-text-color-secondary); margin-top: 6px; line-height: 1.5; }
 .hint-warn { color: var(--el-color-warning); font-size: 12px; }
 .source-card { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--el-border-color-lighter); border-radius: 6px; background: var(--el-fill-color-lighter); font-size: 13px; line-height: 1.8; }
+.tpl-option-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .confirm-checkbox { height: auto; align-items: flex-start; white-space: normal; }
 .confirm-checkbox :deep(.el-checkbox__input) { margin-top: 2px; }
 .confirm-checkbox :deep(.el-checkbox__label) { white-space: normal; line-height: 1.6; }
