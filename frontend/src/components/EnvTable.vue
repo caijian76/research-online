@@ -1,7 +1,7 @@
 <template>
   <div>
     <el-table :data="envs" v-loading="loading">
-      <el-table-column label="主机名称" min-width="190">
+      <el-table-column label="主机名/模板名" min-width="190">
         <template #default="{ row }">
           <div style="font-weight: 600">{{ row.name }}</div>
           <el-tooltip v-if="row.image_display || row.image" placement="top" effect="light" :show-after="200">
