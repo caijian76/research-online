@@ -69,6 +69,9 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/templates", s.withAuth(s.handleListTemplates))
 	mux.HandleFunc("GET /api/template-categories", s.withAuth(s.handleListTemplateCategories))
+	mux.HandleFunc("POST /api/template-categories", s.withAuth(s.handleCreateTemplateCategory))
+	mux.HandleFunc("DELETE /api/admin/template-categories/{id}", s.withAdmin(s.handleDeleteTemplateCategory))
+	mux.HandleFunc("PUT /api/admin/template-categories/order", s.withAdmin(s.handleReorderTemplateCategories))
 	mux.HandleFunc("GET /api/platform-settings", s.withAuth(s.handlePlatformSettings))
 
 	mux.HandleFunc("GET /api/custom-images", s.withAuth(s.handleListCustomImages))

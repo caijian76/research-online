@@ -21,6 +21,8 @@ type DB struct {
 
 var ErrNotFound = errors.New("not found")
 var ErrSnapshotLimit = errors.New("snapshot limit reached")
+var ErrCategoryCodeTaken = errors.New("category code already taken")
+var ErrCategoryOrder = errors.New("category order list is incomplete or invalid")
 
 const SnapshotLimitPerEnv = 5
 
@@ -946,7 +948,7 @@ func setTemplateServicesTx(ctx context.Context, tx pgx.Tx, templateID int64, ser
 }
 
 func (d *DB) ListTemplateCategories(ctx context.Context) ([]models.TemplateCategory, error) {
-	rows, err := d.pool.Query(ctx, `SELECT id,code,name,sort FROM template_categories ORDER BY sort,id`)
+	rows, err := d.pool.Query(ctx, templateCategorySelect+` ORDER BY c.sort,c.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -954,12 +956,89 @@ func (d *DB) ListTemplateCategories(ctx context.Context) ([]models.TemplateCateg
 	out := []models.TemplateCategory{}
 	for rows.Next() {
 		var c models.TemplateCategory
-		if err := rows.Scan(&c.ID, &c.Code, &c.Name, &c.Sort); err != nil {
+		if err := rows.Scan(&c.ID, &c.Code, &c.Name, &c.Sort, &c.RefCount); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+const templateCategorySelect = `SELECT c.id,c.code,c.name,c.sort,(SELECT count(*) FROM templates t WHERE t.category_id=c.id) FROM template_categories c`
+
+func (d *DB) GetTemplateCategory(ctx context.Context, id int64) (*models.TemplateCategory, error) {
+	var c models.TemplateCategory
+	err := d.pool.QueryRow(ctx, templateCategorySelect+` WHERE c.id=$1`, id).Scan(&c.ID, &c.Code, &c.Name, &c.Sort, &c.RefCount)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+func (d *DB) TemplateCategoryNameExists(ctx context.Context, name string) (bool, error) {
+	var exists bool
+	err := d.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM template_categories WHERE lower(btrim(name))=lower($1))`, name).Scan(&exists)
+	return exists, err
+}
+
+func (d *DB) CreateTemplateCategory(ctx context.Context, code, name string) (*models.TemplateCategory, error) {
+	var id int64
+	err := d.pool.QueryRow(ctx, `INSERT INTO template_categories (code,name,sort)
+		VALUES ($1,$2,(SELECT COALESCE(MAX(sort),0)+10 FROM template_categories))
+		ON CONFLICT (code) DO NOTHING RETURNING id`, code, name).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrCategoryCodeTaken
+	}
+	if err != nil {
+		return nil, err
+	}
+	return d.GetTemplateCategory(ctx, id)
+}
+
+func (d *DB) DeleteTemplateCategory(ctx context.Context, id int64) error {
+	_, err := d.pool.Exec(ctx, `DELETE FROM template_categories WHERE id=$1`, id)
+	return err
+}
+
+// ReorderTemplateCategories 按 ids 给出的先后顺序重写全部类别的 sort（10,20,30...），
+// 与 CreateTemplateCategory 取 MAX(sort)+10 的追加逻辑保持一致，避免相邻值撞车。
+func (d *DB) ReorderTemplateCategories(ctx context.Context, ids []int64) ([]models.TemplateCategory, error) {
+	seen := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		if id <= 0 || seen[id] {
+			return nil, ErrCategoryOrder
+		}
+		seen[id] = true
+	}
+	tx, err := d.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	var total int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM template_categories`).Scan(&total); err != nil {
+		return nil, err
+	}
+	if len(ids) != total {
+		return nil, ErrCategoryOrder
+	}
+	for i, id := range ids {
+		tag, err := tx.Exec(ctx, `UPDATE template_categories SET sort=$1 WHERE id=$2`, (i+1)*10, id)
+		if err != nil {
+			return nil, err
+		}
+		if tag.RowsAffected() == 0 {
+			return nil, ErrCategoryOrder
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return d.ListTemplateCategories(ctx)
 }
 
 func (d *DB) TemplateCategoryExists(ctx context.Context, id int64) (bool, error) {

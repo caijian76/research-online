@@ -138,7 +138,8 @@
 | 接口 | 响应 |
 |---|---|
 | `GET /api/templates` | `Template[]`（仅启用） |
-| `GET /api/template-categories` | `[{id, code, name, sort}]` |
+| `GET /api/template-categories` | `TemplateCategory[]`（`{id, code, name, sort, ref_count}`） |
+| `POST /api/template-categories` | 201 `TemplateCategory`；请求 `{name}`（≤20 字，全局重名返回 409）；`code` 由服务端生成 `cat-` + 6 位随机十六进制；需平台管理员或任一团队管理员 |
 | `GET /api/platform-settings` | `{ephemeral_storage_mi, allow_ephemeral}` |
 
 ## 5. 科研环境
@@ -311,6 +312,8 @@
 | `POST /api/admin/templates` | `Template`（全量字段；端口 1–65535，rootpv/ephemeral 至少选一，镜像需带 tag） | 201 `Template` |
 | `PATCH /api/admin/templates/{id}` | `Template`（未传字段沿用原值） | `Template` |
 | `DELETE /api/admin/templates/{id}` | — | `{message:"模板已删除"}` |
+| `DELETE /api/admin/template-categories/{id}` | — | `{id}`；类别仍被任何模板引用时返回 409 |
+| `PUT /api/admin/template-categories/order` | `{ids:[类别ID按期望顺序全量给出]}` | `TemplateCategory[]`（新顺序）；ids 未覆盖全部类别、重复或含无效 ID 返回 400；服务端按位置写入 `sort=(i+1)*10` |
 | `GET /api/admin/environments` | — | `Environment[]`（全平台） |
 | `GET /api/admin/audit-logs` | query：`page`(≥1)、`page_size`(默认 20，≤500)、`username`、`action`、`keyword`、`from`、`to`(RFC3339) | `{items: AuditLog[], total, page, page_size}` |
 | `DELETE /api/admin/audit-logs` | query：`days`(默认 7，1–3650)、`dry_run=1` | dry_run：`{days, cutoff, count, dry_run:true}`；实际删除：`{days, cutoff, deleted}` |

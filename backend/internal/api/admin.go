@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	"research-platform/backend/internal/auth"
 	"research-platform/backend/internal/db"
 	"research-platform/backend/internal/models"
 )
@@ -255,6 +256,126 @@ func (s *Server) handleListTemplateCategories(w http.ResponseWriter, r *http.Req
 		return
 	}
 	writeJSON(w, http.StatusOK, categories)
+}
+
+// canManageTemplateCategories 判断当前用户是否有权维护全局模板类别：平台管理员或任一研发团队的管理员。
+func (s *Server) canManageTemplateCategories(r *http.Request, u *models.User) (bool, string) {
+	if u.IsPlatformAdmin {
+		return true, ""
+	}
+	ms, err := s.db.ListUserMemberships(r.Context(), u.ID)
+	if err != nil {
+		return false, err.Error()
+	}
+	for _, m := range ms {
+		if m.Role == "unit_admin" {
+			return true, ""
+		}
+	}
+	return false, "需要平台管理员或团队管理员权限"
+}
+
+func (s *Server) handleCreateTemplateCategory(w http.ResponseWriter, r *http.Request, u *models.User) {
+	ok, msg := s.canManageTemplateCategories(r, u)
+	if !ok {
+		writeError(w, http.StatusForbidden, msg)
+		return
+	}
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		writeError(w, http.StatusBadRequest, "类别名称不能为空")
+		return
+	}
+	if len([]rune(name)) > 20 {
+		writeError(w, http.StatusBadRequest, "类别名称不能超过 20 个字符")
+		return
+	}
+	exists, err := s.db.TemplateCategoryNameExists(r.Context(), name)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if exists {
+		writeError(w, http.StatusConflict, "类别名称已存在")
+		return
+	}
+	var cat *models.TemplateCategory
+	for i := 0; i < 4; i++ {
+		cat, err = s.db.CreateTemplateCategory(r.Context(), "cat-"+auth.RandomSuffix(6), name)
+		if errors.Is(err, db.ErrCategoryCodeTaken) {
+			continue
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		break
+	}
+	if cat == nil {
+		writeError(w, http.StatusInternalServerError, "类别代码生成失败，请重试")
+		return
+	}
+	s.db.Audit(r.Context(), u.ID, u.Username, "create_template_category", cat.Name, "code="+cat.Code)
+	writeJSON(w, http.StatusCreated, cat)
+}
+
+func (s *Server) handleDeleteTemplateCategory(w http.ResponseWriter, r *http.Request, u *models.User) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	cat, err := s.db.GetTemplateCategory(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "类别不存在")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if cat.RefCount > 0 {
+		writeError(w, http.StatusConflict, fmt.Sprintf("该类别下还有 %d 个模板，请先调整这些模板的类别", cat.RefCount))
+		return
+	}
+	if err := s.db.DeleteTemplateCategory(r.Context(), id); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.db.Audit(r.Context(), u.ID, u.Username, "delete_template_category", cat.Name, "code="+cat.Code)
+	writeJSON(w, http.StatusOK, map[string]any{"id": id})
+}
+
+func (s *Server) handleReorderTemplateCategories(w http.ResponseWriter, r *http.Request, u *models.User) {
+	var req struct {
+		IDs []int64 `json:"ids"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	cats, err := s.db.ReorderTemplateCategories(r.Context(), req.IDs)
+	if errors.Is(err, db.ErrCategoryOrder) {
+		writeError(w, http.StatusBadRequest, "顺序列表必须完整包含全部类别，且不能重复或包含无效 ID")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	names := make([]string, 0, len(cats))
+	for _, c := range cats {
+		names = append(names, c.Name)
+	}
+	s.db.Audit(r.Context(), u.ID, u.Username, "reorder_template_categories", fmt.Sprintf("共 %d 个类别", len(cats)), strings.Join(names, " > "))
+	writeJSON(w, http.StatusOK, cats)
 }
 
 func (s *Server) handleCreateTemplate(w http.ResponseWriter, r *http.Request, u *models.User) {

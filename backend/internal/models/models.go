@@ -58,10 +58,11 @@ type Membership struct {
 }
 
 type TemplateCategory struct {
-	ID   int64  `json:"id"`
-	Code string `json:"code"`
-	Name string `json:"name"`
-	Sort int    `json:"sort"`
+	ID       int64  `json:"id"`
+	Code     string `json:"code"`
+	Name     string `json:"name"`
+	Sort     int    `json:"sort"`
+	RefCount int    `json:"ref_count"`
 }
 
 type TemplateService struct {

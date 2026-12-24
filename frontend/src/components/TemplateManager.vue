@@ -86,7 +86,13 @@
       <div class="tpl-form">
         <div class="tpl-section-title">基础信息</div>
         <div class="tpl-field tpl-single">
-          <div class="tpl-label">模板类别</div>
+          <div class="tpl-label-row">
+            <div class="tpl-label">模板类别</div>
+            <div class="tpl-label-actions">
+              <el-button v-if="!isUnitMode && auth.isAdmin" link type="primary" size="small" @click="openCatAdmin">管理类别</el-button>
+              <el-button link type="primary" size="small" @click="openCatCreate"><el-icon><Plus /></el-icon>&nbsp;新增类别</el-button>
+            </div>
+          </div>
           <el-select v-model="form.category_id" placeholder="选择类别" style="width: 100%">
             <el-option v-for="c in categories" :key="c.id" :label="c.name" :value="c.id" />
           </el-select>
@@ -170,6 +176,42 @@
         <el-button type="primary" :loading="saving" @click="save">保存</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="catDialog" title="新增模板类别" width="440px" append-to-body destroy-on-close>
+      <div class="tpl-field">
+        <div class="tpl-label">类别名称</div>
+        <el-input v-model="catForm.name" maxlength="20" show-word-limit placeholder="例如 人工智能框架" @keyup.enter="createCategory" />
+        <div class="tpl-hint" style="margin-top: 6px">类别为全局共享，所有团队新建模板时均可选择；类别代码由系统自动生成，无需填写。</div>
+      </div>
+      <template #footer>
+        <el-button @click="catDialog = false">取消</el-button>
+        <el-button type="primary" :loading="catCreating" @click="createCategory">创建</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="catAdminDialog" title="管理模板类别" width="560px" append-to-body destroy-on-close>
+      <el-table :data="categories" v-loading="catLoading" size="small">
+        <el-table-column prop="name" label="名称" min-width="140" />
+        <el-table-column label="引用模板" width="100">
+          <template #default="{ row }">{{ row.ref_count ?? 0 }}</template>
+        </el-table-column>
+        <el-table-column label="顺序" width="90">
+          <template #default="{ $index }">
+            <el-button link type="primary" title="上移" :disabled="$index === 0 || reordering" @click="moveCategory($index, -1)"><el-icon><ArrowUp /></el-icon></el-button>
+            <el-button link type="primary" title="下移" :disabled="$index === categories.length - 1 || reordering" @click="moveCategory($index, 1)"><el-icon><ArrowDown /></el-icon></el-button>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="80">
+          <template #default="{ row }">
+            <el-button link type="danger" :disabled="(row.ref_count ?? 0) > 0 || reordering" @click="removeCategory(row)">删除</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <div class="tpl-hint" style="margin-top: 10px">顺序即类别在各处列表中的展示先后；仅可删除未被任何模板引用的类别。</div>
+      <template #footer>
+        <el-button @click="catAdminDialog = false">关闭</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -178,8 +220,10 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '@/api'
 import { onEvent } from '@/ws'
+import { useAuth } from '@/stores/auth'
 import { cpuCores, memGiB, gi } from '@/utils'
 
+const auth = useAuth()
 const props = defineProps({
   mode: { type: String, default: 'platform' },
   unitId: { type: [Number, String], default: null }
@@ -210,6 +254,77 @@ const fixedServices = [
   { key: 'coder_enabled', portKey: 'coder_port', label: 'Coder Server' },
   { key: 'jupyter_enabled', portKey: 'jupyter_port', label: 'Jupyter' }
 ]
+const catDialog = ref(false)
+const catAdminDialog = ref(false)
+const catCreating = ref(false)
+const catLoading = ref(false)
+const reordering = ref(false)
+const catForm = reactive({ name: '' })
+
+async function loadCategories() {
+  catLoading.value = true
+  try {
+    categories.value = await api.get('/template-categories')
+  } finally {
+    catLoading.value = false
+  }
+}
+
+async function moveCategory(index, delta) {
+  const next = categories.value.slice()
+  const to = index + delta
+  if (to < 0 || to >= next.length) return
+  next[index] = next[to]
+  next[to] = categories.value[index]
+  reordering.value = true
+  categories.value = next
+  try {
+    categories.value = await api.put('/admin/template-categories/order', { ids: next.map((c) => c.id) })
+  } catch {
+    await loadCategories().catch(() => {})
+  } finally {
+    reordering.value = false
+  }
+}
+
+function openCatCreate() {
+  catForm.name = ''
+  catDialog.value = true
+}
+
+async function createCategory() {
+  const name = catForm.name.trim()
+  if (!name) return ElMessage.warning('请填写类别名称')
+  catCreating.value = true
+  try {
+    const cat = await api.post('/template-categories', { name })
+    categories.value = [...categories.value, cat]
+    form.category_id = cat.id
+    catDialog.value = false
+    ElMessage.success(`类别「${cat.name}」已创建`)
+  } finally {
+    catCreating.value = false
+  }
+}
+
+function openCatAdmin() {
+  catAdminDialog.value = true
+  loadCategories().catch(() => {})
+}
+
+async function removeCategory(row) {
+  try {
+    await ElMessageBox.confirm(`确定删除类别「${row.name}」吗？只有未被模板引用的类别才能删除。`, '删除模板类别',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' })
+  } catch { return }
+  try {
+    await api.delete(`/admin/template-categories/${row.id}`)
+    ElMessage.success('类别已删除')
+    if (form.category_id === row.id) form.category_id = null
+    await loadCategories()
+  } catch {}
+}
+
 const SERVICE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/
 const RESERVED_SERVICE_NAMES = {
   ssh: 'SSH', sshd: 'SSH',
@@ -410,6 +525,10 @@ onBeforeUnmount(() => { offEvents(); offImages() })
 .tpl-single { margin-bottom: 14px; }
 .tpl-field { min-width: 0; }
 .tpl-label { font-size: 13px; margin-bottom: 6px; color: var(--el-text-color-primary); }
+.tpl-label-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+.tpl-label-row .tpl-label { margin-bottom: 0; }
+.tpl-label-actions { display: flex; align-items: center; gap: 6px; }
+.tpl-label-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .tpl-section-title { font-size: 13px; font-weight: 500; color: var(--el-text-color-primary); border-top: 1px solid var(--el-border-color-lighter); padding-top: 12px; margin: 8px 0 12px; }
 .tpl-svc { display: flex; align-items: center; gap: 12px; padding: 5px 0; }
 .tpl-svc-name { width: 110px; font-size: 13px; }
