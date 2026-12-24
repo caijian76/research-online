@@ -28,7 +28,7 @@
           <div class="label">存储 已分配 / 上限</div>
           <div class="value">{{ gi(unitUsage.storage_allocated_gi) }} <span class="small muted">/ {{ gi(unit.storage_gi) }} GiB</span></div>
           <el-progress :percentage="pct(unitUsage.storage_allocated_gi, unit.storage_gi)" :stroke-width="6" color="#059669" style="margin-top: 10px" />
-          <div class="hint">包含成员存储配额与单位共享存储；环境与共享存储实际占用 {{ gi(unitUsage.storage_gi) }} GiB</div>
+          <div class="hint">包含成员存储配额与团队共享存储；环境与共享存储实际占用 {{ gi(unitUsage.storage_gi) }} GiB</div>
         </div>
         <div class="stat-card">
           <div class="label">成员 / 环境</div>
@@ -57,7 +57,7 @@
               <el-table-column label="角色" width="130">
                 <template #default="{ row }">
                   <el-tag size="small" :type="row.role === 'unit_admin' ? 'warning' : 'info'">
-                    {{ row.role === 'unit_admin' ? '二级管理员' : '科研人员' }}
+                    {{ row.role === 'unit_admin' ? '团队管理员' : '科研人员' }}
                   </el-tag>
                 </template>
               </el-table-column>
@@ -95,7 +95,7 @@
 
         <el-tab-pane label="科研环境" name="envs">
           <div class="panel">
-            <EnvTable :envs="envs" :loading="envLoading" empty-text="该单位还没有科研环境" @reload="loadEnvs" />
+            <EnvTable :envs="envs" :loading="envLoading" empty-text="该团队还没有科研环境" @reload="loadEnvs" />
           </div>
         </el-tab-pane>
 
@@ -103,7 +103,7 @@
 
       <div v-else class="panel">
         <el-alert type="info" :closable="false" show-icon
-          title="您是本单位成员。环境创建与连接请前往「科研环境」页面，配额调整请联系二级管理员。" />
+          title="您是本团队成员。环境创建与连接请前往「科研环境」页面，配额调整请联系团队管理员。" />
       </div>
     </template>
 
@@ -121,7 +121,7 @@
         <el-form-item label="角色">
           <el-select v-model="memberForm.role" style="width: 100%">
             <el-option label="科研人员" value="member" />
-            <el-option label="二级管理员" value="unit_admin" />
+            <el-option label="团队管理员" value="unit_admin" />
           </el-select>
         </el-form-item>
         <el-form-item label="CPU 上限" required>
@@ -133,7 +133,7 @@
         <el-form-item label="存储上限">
           <el-input-number v-model="memberForm.storage_gib" :min="0" :step="5" :precision="0" /><span class="unit">GiB</span>
           <div class="small muted" style="width: 100%; margin-top: 4px">
-            单位剩余可分配存储 {{ gi(memberStorageAvailable) }} GiB（全体成员存储配额合计不可超过单位上限）
+            团队剩余可分配存储 {{ gi(memberStorageAvailable) }} GiB（全体成员存储配额合计不可超过团队上限）
           </div>
         </el-form-item>
         <el-form-item v-if="editingMember" label="重置密码">
@@ -263,7 +263,7 @@ async function saveMember() {
     storage_gi: Math.round(Number(memberForm.storage_gib))
   }
   if (payload.storage_gi > memberStorageAvailable.value) {
-    ElMessage.warning(`全体成员存储配额合计不能超过单位上限，当前最多还可分配 ${gi(memberStorageAvailable.value)} GiB`)
+    ElMessage.warning(`全体成员存储配额合计不能超过团队上限，当前最多还可分配 ${gi(memberStorageAvailable.value)} GiB`)
     return
   }
   saving.value = true
@@ -294,7 +294,7 @@ async function saveMember() {
 async function removeMember(row) {
   try {
     await ElMessageBox.confirm(
-      `确定将「${row.display_name || row.username}」移出本单位吗？需先删除其科研环境。`,
+      `确定将「${row.display_name || row.username}」移出本团队吗？需先删除其科研环境。`,
       '移除成员', { type: 'warning', confirmButtonText: '移除', cancelButtonText: '取消' }
     )
     await api.delete(`/units/${id}/members/${row.user_id}`)

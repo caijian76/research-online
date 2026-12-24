@@ -168,7 +168,7 @@ CREATE TABLE IF NOT EXISTS environments (
 );
 CREATE INDEX IF NOT EXISTS idx_env_unit ON environments(unit_id);
 CREATE INDEX IF NOT EXISTS idx_env_user ON environments(user_id);
--- 主机名即 Pod 名称，同一命名空间（二级单位）内不允许重名
+-- 主机名即 Pod 名称，同一命名空间（研发团队）内不允许重名
 CREATE UNIQUE INDEX IF NOT EXISTS idx_env_pod_name ON environments(namespace, pod_name);
 CREATE TABLE IF NOT EXISTS env_ports (
 	id BIGSERIAL PRIMARY KEY,

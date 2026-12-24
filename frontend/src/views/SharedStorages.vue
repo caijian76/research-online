@@ -15,11 +15,11 @@
     </div>
 
     <el-alert v-if="auth.isAdmin" type="info" :closable="false" show-icon
-      title="平台管理员不提供共享存储功能，共享存储属于二级单位用户。" />
+      title="平台管理员不提供共享存储功能，共享存储属于研发团队用户。" />
 
     <template v-else>
       <el-alert v-if="!membership" type="warning" :closable="false" show-icon
-        title="您尚未加入任何二级单位，无法创建共享存储，请联系管理员。" />
+        title="您尚未加入任何研发团队，无法创建共享存储，请联系管理员。" />
 
       <div v-if="membership" class="quota-card">
         <div class="quota-main">
@@ -185,7 +185,7 @@ function hasPending() {
 async function openCreate() {
   await auth.fetchMe().catch(() => {})
   if (!membership.value) {
-    ElMessage.warning('您还没有加入任何二级单位，请联系管理员')
+    ElMessage.warning('您还没有加入任何研发团队，请联系管理员')
     return
   }
   form.name = ''

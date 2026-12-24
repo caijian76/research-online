@@ -9,7 +9,7 @@
     </div>
     <div v-else class="unit-tpl-toolbar">
       <div class="grow"></div>
-      <el-button type="primary" @click="openCreate"><el-icon><Plus /></el-icon>&nbsp;新建本单位模板</el-button>
+      <el-button type="primary" @click="openCreate"><el-icon><Plus /></el-icon>&nbsp;新建本团队模板</el-button>
     </div>
 
     <div class="panel">
@@ -79,10 +79,10 @@
           </template>
         </el-table-column>
       </el-table>
-      <el-empty v-if="!loading && !filteredTemplates.length" :description="isUnitMode ? '暂无本单位模板' : '暂无模板'" />
+      <el-empty v-if="!loading && !filteredTemplates.length" :description="isUnitMode ? '暂无本团队模板' : '暂无模板'" />
     </div>
 
-    <el-dialog v-model="dialog" :title="editing ? (isUnitMode ? '编辑本单位模板' : '编辑模板') : (isUnitMode ? '新建本单位模板' : '新建模板')" width="680px" destroy-on-close>
+    <el-dialog v-model="dialog" :title="editing ? (isUnitMode ? '编辑本团队模板' : '编辑模板') : (isUnitMode ? '新建本团队模板' : '新建模板')" width="680px" destroy-on-close>
       <div class="tpl-form">
         <div class="tpl-section-title">基础信息</div>
         <div class="tpl-field tpl-single">
@@ -370,7 +370,7 @@ async function save() {
       ElMessage.success('模板已更新')
     } else {
       await api.post(templatesApi.value, payload)
-      ElMessage.success(isUnitMode.value ? '本单位模板已创建' : '模板已创建')
+      ElMessage.success(isUnitMode.value ? '本团队模板已创建' : '模板已创建')
     }
     dialog.value = false
     await load()
@@ -381,7 +381,7 @@ async function save() {
 
 async function remove(row) {
   try {
-    await ElMessageBox.confirm(`确定删除${isUnitMode.value ? '本单位模板' : '模板'}「${row.name}」吗？已创建的环境不受影响。`, '删除模板',
+    await ElMessageBox.confirm(`确定删除${isUnitMode.value ? '本团队模板' : '模板'}「${row.name}」吗？已创建的环境不受影响。`, '删除模板',
       { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' })
     await api.delete(`${templatesApi.value}/${row.id}`)
     ElMessage.success('模板已删除')

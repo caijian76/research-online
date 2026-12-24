@@ -93,9 +93,9 @@ const actionLabels = {
   create_template: '新建模板',
   update_template: '编辑模板',
   delete_template: '删除模板',
-  create_unit: '新建单位',
-  update_unit: '编辑单位',
-  delete_unit: '删除单位',
+  create_unit: '新建团队',
+  update_unit: '编辑团队',
+  delete_unit: '删除团队',
   upsert_member: '添加成员',
   update_member: '调整成员配额',
   remove_member: '移除成员',
@@ -116,9 +116,9 @@ const actionLabels = {
   create_shared_storage: '创建共享存储',
   update_shared_storage: '扩容共享存储',
   delete_shared_storage: '删除共享存储',
-  create_unit_shared_storage: '创建单位共享存储',
-  update_unit_shared_storage: '扩容单位共享存储',
-  delete_unit_shared_storage: '删除单位共享存储',
+  create_unit_shared_storage: '创建团队共享存储',
+  update_unit_shared_storage: '扩容团队共享存储',
+  delete_unit_shared_storage: '删除团队共享存储',
   delete_audit_logs: '清理审计日志'
 }
 

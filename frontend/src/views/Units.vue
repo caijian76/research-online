@@ -2,10 +2,10 @@
   <div class="page">
     <div class="page-header">
       <div>
-        <h2 class="page-title">二级单位管理</h2>
-        <p class="page-sub">创建二级单位并分配资源上限；单位内人员与环境由二级管理员管理</p>
+        <h2 class="page-title">研发团队管理</h2>
+        <p class="page-sub">创建研发团队并分配资源上限；团队内人员与环境由团队管理员管理</p>
       </div>
-      <el-button type="primary" @click="openCreate"><el-icon><Plus /></el-icon>&nbsp;新建单位</el-button>
+      <el-button type="primary" @click="openCreate"><el-icon><Plus /></el-icon>&nbsp;新建团队</el-button>
     </div>
 
     <el-alert type="info" :closable="false" show-icon style="margin-bottom: 16px">
@@ -17,7 +17,7 @@
 
     <div class="panel">
       <el-table :data="units" v-loading="loading" size="default">
-        <el-table-column label="单位" min-width="180">
+        <el-table-column label="团队" min-width="180">
           <template #default="{ row }">
             <div style="font-weight: 600">{{ row.name }}</div>
             <div class="small muted mono">{{ row.namespace }}</div>
@@ -60,15 +60,15 @@
           </template>
         </el-table-column>
       </el-table>
-      <el-empty v-if="!loading && !units.length" description="还没有二级单位，点击右上角创建" />
+      <el-empty v-if="!loading && !units.length" description="还没有研发团队，点击右上角创建" />
     </div>
 
-    <el-dialog v-model="dialog" :title="editing ? '编辑单位' : '新建二级单位'" width="560px" destroy-on-close>
+    <el-dialog v-model="dialog" :title="editing ? '编辑团队' : '新建研发团队'" width="560px" destroy-on-close>
       <el-form :model="form" label-width="110px">
-        <el-form-item label="单位名称" required>
+        <el-form-item label="团队名称" required>
           <el-input v-model="form.name" placeholder="例如：材料科学学院" maxlength="40" />
         </el-form-item>
-        <el-form-item label="单位标识" required>
+        <el-form-item label="团队标识" required>
           <el-input v-model="form.slug" :disabled="editing" placeholder="小写字母/数字/短横线，例如 materials"></el-input>
           <div class="small muted" style="margin-top: 4px">
             命名空间：research-unit-{{ form.slug || 'slug' }}
@@ -168,7 +168,7 @@ function openEdit(row) {
 
 async function save() {
   if (!form.name || !form.slug) {
-    ElMessage.warning('请填写单位名称和标识')
+    ElMessage.warning('请填写团队名称和标识')
     return
   }
   const payload = {
@@ -184,10 +184,10 @@ async function save() {
   try {
     if (editing.value) {
       await api.patch(`/admin/units/${editing.value.id}`, payload)
-      ElMessage.success('单位已更新')
+      ElMessage.success('团队已更新')
     } else {
       await api.post('/admin/units', payload)
-      ElMessage.success('单位已创建，命名空间与资源配额已就绪')
+      ElMessage.success('团队已创建，命名空间与资源配额已就绪')
     }
     dialog.value = false
     await load()
@@ -199,11 +199,11 @@ async function save() {
 async function remove(row) {
   try {
     await ElMessageBox.confirm(
-      `确定删除单位「${row.name}」吗？该操作会删除命名空间 ${row.namespace}，且不可恢复。`,
-      '删除单位', { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
+      `确定删除团队「${row.name}」吗？该操作会删除命名空间 ${row.namespace}，且不可恢复。`,
+      '删除团队', { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
     )
     await api.delete(`/admin/units/${row.id}`)
-    ElMessage.success('单位已删除')
+    ElMessage.success('团队已删除')
     await load()
   } catch (e) {
     if (e !== 'cancel') { /* handled */ }

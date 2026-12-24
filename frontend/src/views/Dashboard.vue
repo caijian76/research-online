@@ -5,10 +5,10 @@
         <h2 class="page-title">{{ auth.isAdmin ? '平台工作台' : '我的工作台' }}</h2>
         <p class="page-sub">
           {{ auth.isAdmin
-            ? '集群资源、二级单位分配与环境运行概览'
+            ? '集群资源、研发团队分配与环境运行概览'
             : (auth.unitAdminUnits.length
-              ? '仅显示您的个人环境与配额，单位全量信息请在「单位管理」中查看'
-              : '查看您的单位配额并快速进入科研环境') }}
+              ? '仅显示您的个人环境与配额，团队全量信息请在「团队管理」中查看'
+              : '查看您的团队配额并快速进入科研环境') }}
         </p>
       </div>
     </div>
@@ -38,7 +38,7 @@
         </div>
         <div class="stat-card">
           <div class="stat-icon" style="color: #ea580c; background: #fff7ed"><OfficeBuilding /></div>
-          <div class="label">二级单位 / 用户 / 环境</div>
+          <div class="label">研发团队 / 用户 / 环境</div>
           <div class="value">{{ overview.unit_count || 0 }} <span class="small muted">/ {{ overview.user_count || 0 }} / {{ overview.env_count || 0 }}</span></div>
           <div class="hint">运行中环境 {{ overview.running_env_count || 0 }} 个</div>
         </div>
@@ -76,7 +76,7 @@
           </div>
           <div class="quick" @click="$router.push('/units')">
             <el-icon><OfficeBuilding /></el-icon>
-            <div><b>二级单位</b><span>创建单位、分配资源上限</span></div>
+            <div><b>研发团队</b><span>创建团队、分配资源上限</span></div>
           </div>
           <div class="quick" @click="$router.push('/users')">
             <el-icon><User /></el-icon>
@@ -104,25 +104,25 @@
         </div>
         <div class="stat-card">
           <div class="stat-icon" style="color: #059669; background: #ecfdf5"><OfficeBuilding /></div>
-          <div class="label">所属单位</div>
+          <div class="label">所属团队</div>
           <div class="value unit-names">{{ unitNames }}</div>
-          <div class="hint">{{ auth.unitAdminUnits.length ? `管理 ${auth.unitAdminUnits.length} 个单位` : '科研人员' }}</div>
+          <div class="hint">{{ auth.unitAdminUnits.length ? `管理 ${auth.unitAdminUnits.length} 个团队` : '科研人员' }}</div>
         </div>
       </div>
 
       <div class="panel">
-        <h3 class="panel-title">单位与个人资源配额</h3>
-        <el-empty v-if="!auth.memberships.length" description="您还未加入任何单位，请联系平台管理员" />
+        <h3 class="panel-title">团队与个人资源配额</h3>
+        <el-empty v-if="!auth.memberships.length" description="您还未加入任何团队，请联系平台管理员" />
         <div v-for="m in auth.memberships" :key="m.unit_id" class="quota-row">
           <div class="quota-head">
             <div>
               <b>{{ m.unit_name }}</b>
               <el-tag size="small" :type="m.role === 'unit_admin' ? 'warning' : 'info'" style="margin-left: 8px">
-                {{ m.role === 'unit_admin' ? '二级管理员' : '科研人员' }}
+                {{ m.role === 'unit_admin' ? '团队管理员' : '科研人员' }}
               </el-tag>
             </div>
             <div>
-              <el-button v-if="m.role === 'unit_admin'" size="small" @click="$router.push(`/unit/${m.unit_id}`)">单位管理</el-button>
+              <el-button v-if="m.role === 'unit_admin'" size="small" @click="$router.push(`/unit/${m.unit_id}`)">团队管理</el-button>
               <el-button size="small" type="primary" plain @click="$router.push('/environments')">创建环境</el-button>
             </div>
           </div>
@@ -147,7 +147,7 @@
         <h3 class="panel-title">最近环境</h3>
         <el-table :data="envs.slice(0, 5)" size="small">
           <el-table-column prop="name" label="名称" min-width="160" />
-          <el-table-column prop="unit_name" label="单位" width="150" />
+          <el-table-column prop="unit_name" label="团队" width="150" />
           <el-table-column label="状态" width="110">
             <template #default="{ row }">
               <el-tag size="small" :type="statusOf(row.status).type">{{ statusOf(row.status).label }}</el-tag>
@@ -176,7 +176,7 @@ const loading = ref(false)
 const overview = ref({})
 const envs = ref([])
 const runningCount = computed(() => envs.value.filter((e) => e.status === 'running').length)
-const unitNames = computed(() => auth.memberships.map((m) => m.unit_name).filter(Boolean).join('、') || '未加入单位')
+const unitNames = computed(() => auth.memberships.map((m) => m.unit_name).filter(Boolean).join('、') || '未加入团队')
 
 async function load(silent = false) {
   if (!silent) loading.value = true

@@ -16,7 +16,7 @@ import (
 
 // eventHub 管理所有前端 WebSocket 连接，向它们广播“数据已变更”的信号。
 // 信号只包含 scope（数据类别），不含业务数据；前端收到后自行调用已有的 REST
-// 接口重新加载，从而复用现有的按用户/单位鉴权逻辑。
+// 接口重新加载，从而复用现有的按用户/团队鉴权逻辑。
 type eventHub struct {
 	mu      sync.RWMutex
 	clients map[*eventClient]struct{}

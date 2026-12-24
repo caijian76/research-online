@@ -221,7 +221,7 @@ type PortListView struct {
 }
 
 // SharedStorage 是用户创建的 RWX 共享存储，环境可只读或读写挂载到指定目录。
-// Scope 为 personal（个人）或 unit（单位共享），单位共享仅创建者可读写挂载。
+// Scope 为 personal（个人）或 unit（团队共享），团队共享仅创建者可读写挂载。
 type SharedStorage struct {
 	ID          int64     `json:"id"`
 	UserID      int64     `json:"user_id"`

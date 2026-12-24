@@ -286,7 +286,7 @@ func (s *Server) handleAdminListEnvironments(w http.ResponseWriter, r *http.Requ
 
 func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request, u *models.User) {
 	if u.IsPlatformAdmin {
-		writeError(w, http.StatusForbidden, "平台管理员仅可查看与运维环境，新建环境请由二级单位成员操作")
+		writeError(w, http.StatusForbidden, "平台管理员仅可查看与运维环境，新建环境请由研发团队成员操作")
 		return
 	}
 	var req struct {
@@ -320,32 +320,32 @@ func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusBadRequest, "请选择容器模板")
 		return
 	}
-	// 一个用户只隶属于一个单位：单位由成员关系确定，不信任前端传值。
+	// 一个用户只隶属于一个团队：团队由成员关系确定，不信任前端传值。
 	memberships, err := s.db.ListUserMemberships(r.Context(), u.ID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if len(memberships) == 0 {
-		writeError(w, http.StatusForbidden, "您尚未加入任何单位，请联系管理员")
+		writeError(w, http.StatusForbidden, "您尚未加入任何团队，请联系管理员")
 		return
 	}
 	if len(memberships) > 1 {
-		writeError(w, http.StatusBadRequest, "您隶属于多个单位，系统无法自动确定所属单位，请联系管理员")
+		writeError(w, http.StatusBadRequest, "您隶属于多个团队，系统无法自动确定所属团队，请联系管理员")
 		return
 	}
 	membership := memberships[0]
 	if req.UnitID > 0 && req.UnitID != membership.UnitID {
-		writeError(w, http.StatusBadRequest, "您不属于该单位")
+		writeError(w, http.StatusBadRequest, "您不属于该团队")
 		return
 	}
 	unit, err := s.db.GetUnit(r.Context(), membership.UnitID)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "单位不存在")
+		writeError(w, http.StatusNotFound, "团队不存在")
 		return
 	}
 	if unit.Disabled {
-		writeError(w, http.StatusBadRequest, "该单位已被禁用")
+		writeError(w, http.StatusBadRequest, "该团队已被禁用")
 		return
 	}
 	tpl, err := s.db.GetTemplate(r.Context(), req.TemplateID)
@@ -354,7 +354,7 @@ func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	if tpl.Scope == "unit" && (tpl.UnitID == nil || *tpl.UnitID != membership.UnitID) {
-		writeError(w, http.StatusForbidden, "该模板仅属于其他单位，不能用于当前单位")
+		writeError(w, http.StatusForbidden, "该模板仅属于其他团队，不能用于当前团队")
 		return
 	}
 	imageRef := tpl.Image
@@ -444,12 +444,12 @@ func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	if cpu > unit.CPUMilli || mem > unit.MemMi {
-		writeError(w, http.StatusBadRequest, "单环境规格不能超过单位的资源上限")
+		writeError(w, http.StatusBadRequest, "单环境规格不能超过团队的资源上限")
 		return
 	}
 
 	if membership.CPUMilli <= 0 && membership.MemMi <= 0 && membership.StorageGi <= 0 {
-		writeError(w, http.StatusForbidden, "二级管理员尚未为您分配资源上限")
+		writeError(w, http.StatusForbidden, "团队管理员尚未为您分配资源上限")
 		return
 	}
 
@@ -458,7 +458,7 @@ func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	// 主机名直接作为 Pod 名称，同单位（命名空间）内不允许重名。
+	// 主机名直接作为 Pod 名称，同团队（命名空间）内不允许重名。
 	podName := hostname
 	if hostname == "" {
 		// 留空：按「用户名-5 位 hash」生成；撞名则重新生成，最多尝试 5 次。
@@ -484,12 +484,12 @@ func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request,
 			return
 		}
 		if taken {
-			writeError(w, http.StatusConflict, "该单位下已存在同名主机「"+podName+"」，请更换主机名称")
+			writeError(w, http.StatusConflict, "该团队下已存在同名主机「"+podName+"」，请更换主机名称")
 			return
 		}
 		// 集群里可能留有同名资源（例如记录被手工删除过），提前拦下，避免直接报 AlreadyExists。
 		if exists, err := s.kube.EnvironmentNameTaken(r.Context(), unit.Namespace, podName); err == nil && exists {
-			writeError(w, http.StatusConflict, "该单位集群中已存在同名资源「"+podName+"」，请更换主机名称或联系管理员清理")
+			writeError(w, http.StatusConflict, "该团队集群中已存在同名资源「"+podName+"」，请更换主机名称或联系管理员清理")
 			return
 		}
 	}
@@ -604,11 +604,11 @@ func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request,
 		}
 		if st.Scope == "unit" {
 			if st.UnitID != unit.ID {
-				writeError(w, http.StatusBadRequest, "共享存储不存在或不属于本单位")
+				writeError(w, http.StatusBadRequest, "共享存储不存在或不属于本团队")
 				return
 			}
 			if st.UserID != u.ID && !sharedReadOnly {
-				writeError(w, http.StatusBadRequest, "单位共享存储仅创建者可读写挂载，其他成员只能只读挂载")
+				writeError(w, http.StatusBadRequest, "团队共享存储仅创建者可读写挂载，其他成员只能只读挂载")
 				return
 			}
 		} else if st.UserID != u.ID || st.UnitID != unit.ID {
@@ -830,7 +830,7 @@ func (s *Server) handleUpdateEnvironment(w http.ResponseWriter, r *http.Request,
 
 	unit, err := s.db.GetUnit(r.Context(), env.UnitID)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "单位不存在")
+		writeError(w, http.StatusNotFound, "团队不存在")
 		return
 	}
 	owner, err := s.db.GetUserByID(r.Context(), env.UserID)
@@ -843,11 +843,11 @@ func (s *Server) handleUpdateEnvironment(w http.ResponseWriter, r *http.Request,
 		if m.CPUMilli > 0 || m.MemMi > 0 || m.StorageGi > 0 {
 			limitCPU, limitMem = m.CPUMilli, m.MemMi
 		} else if !owner.IsPlatformAdmin {
-			writeError(w, http.StatusBadRequest, "二级管理员尚未为该用户分配资源上限")
+			writeError(w, http.StatusBadRequest, "团队管理员尚未为该用户分配资源上限")
 			return
 		}
 	} else if !owner.IsPlatformAdmin {
-		writeError(w, http.StatusBadRequest, "该用户不属于该单位")
+		writeError(w, http.StatusBadRequest, "该用户不属于该团队")
 		return
 	}
 	if req.CPUMilli > limitCPU || req.MemMi > limitMem {
@@ -1035,7 +1035,7 @@ func (s *Server) handleUpdateEnvironment(w http.ResponseWriter, r *http.Request,
 			}
 			if st.Scope == "unit" {
 				if st.UnitID != env.UnitID {
-					writeError(w, http.StatusBadRequest, "共享存储不存在或不属于该环境所属单位")
+					writeError(w, http.StatusBadRequest, "共享存储不存在或不属于该环境所属团队")
 					return
 				}
 			} else if st.UserID != env.UserID || st.UnitID != env.UnitID {
@@ -1062,7 +1062,7 @@ func (s *Server) handleUpdateEnvironment(w http.ResponseWriter, r *http.Request,
 			}
 			if st.Scope == "unit" && st.UserID != env.UserID {
 				if req.SharedReadOnly != nil && !*req.SharedReadOnly {
-					writeError(w, http.StatusBadRequest, "单位共享存储仅创建者可读写挂载，其他成员只能只读挂载")
+					writeError(w, http.StatusBadRequest, "团队共享存储仅创建者可读写挂载，其他成员只能只读挂载")
 					return
 				}
 				readOnly = true
@@ -1074,7 +1074,7 @@ func (s *Server) handleUpdateEnvironment(w http.ResponseWriter, r *http.Request,
 		if env.SharedStorageID > 0 {
 			if st, err := s.db.GetSharedStorage(r.Context(), env.SharedStorageID); err == nil && st.Scope == "unit" && st.UserID != env.UserID {
 				if !sharedReadOnly {
-					writeError(w, http.StatusBadRequest, "单位共享存储仅创建者可读写挂载，其他成员只能只读挂载")
+					writeError(w, http.StatusBadRequest, "团队共享存储仅创建者可读写挂载，其他成员只能只读挂载")
 					return
 				}
 			}

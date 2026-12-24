@@ -97,25 +97,25 @@ func (s *Server) handleCreateSharedStorage(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if len(memberships) == 0 {
-		writeError(w, http.StatusForbidden, "您尚未加入任何单位，请联系管理员")
+		writeError(w, http.StatusForbidden, "您尚未加入任何团队，请联系管理员")
 		return
 	}
 	if len(memberships) > 1 {
-		writeError(w, http.StatusBadRequest, "您隶属于多个单位，系统无法自动确定所属单位，请联系管理员")
+		writeError(w, http.StatusBadRequest, "您隶属于多个团队，系统无法自动确定所属团队，请联系管理员")
 		return
 	}
 	membership := memberships[0]
 	if membership.StorageGi <= 0 {
-		writeError(w, http.StatusForbidden, "二级管理员尚未为您分配存储额度")
+		writeError(w, http.StatusForbidden, "团队管理员尚未为您分配存储额度")
 		return
 	}
 	unit, err := s.db.GetUnit(r.Context(), membership.UnitID)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "单位不存在")
+		writeError(w, http.StatusNotFound, "团队不存在")
 		return
 	}
 	if unit.Disabled {
-		writeError(w, http.StatusBadRequest, "该单位已被禁用")
+		writeError(w, http.StatusBadRequest, "该团队已被禁用")
 		return
 	}
 
@@ -207,16 +207,16 @@ func (s *Server) handleUpdateSharedStorage(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if _, err := s.db.GetMembership(r.Context(), rec.UnitID, u.ID); err != nil {
-		writeError(w, http.StatusForbidden, "您不属于该共享存储所属单位")
+		writeError(w, http.StatusForbidden, "您不属于该共享存储所属团队")
 		return
 	}
 	unit, err := s.db.GetUnit(r.Context(), rec.UnitID)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "单位不存在")
+		writeError(w, http.StatusNotFound, "团队不存在")
 		return
 	}
 	if unit.Disabled {
-		writeError(w, http.StatusBadRequest, "该单位已被禁用")
+		writeError(w, http.StatusBadRequest, "该团队已被禁用")
 		return
 	}
 	oldSize := rec.SizeGi
@@ -287,7 +287,7 @@ func (s *Server) handleDeleteSharedStorage(w http.ResponseWriter, r *http.Reques
 }
 
 // handleListEnvSharedStorages 返回某个环境可挂载的共享存储，
-// 包括环境所属用户的个人共享存储和该单位下的单位共享存储。
+// 包括环境所属用户的个人共享存储和该团队下的团队共享存储。
 func (s *Server) handleListEnvSharedStorages(w http.ResponseWriter, r *http.Request, u *models.User) {
 	env := s.getEnvForAction(w, r, u)
 	if env == nil {
@@ -323,7 +323,7 @@ func (s *Server) handleListUnitSharedStorages(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if len(memberships) > 1 {
-		writeError(w, http.StatusBadRequest, "您隶属于多个单位，系统无法自动确定所属单位，请联系管理员")
+		writeError(w, http.StatusBadRequest, "您隶属于多个团队，系统无法自动确定所属团队，请联系管理员")
 		return
 	}
 	list, err := s.db.ListUnitSharedStoragesByUnit(r.Context(), memberships[0].UnitID)
@@ -363,25 +363,25 @@ func (s *Server) handleCreateUnitSharedStorage(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if len(memberships) == 0 {
-		writeError(w, http.StatusForbidden, "您尚未加入任何单位，请联系管理员")
+		writeError(w, http.StatusForbidden, "您尚未加入任何团队，请联系管理员")
 		return
 	}
 	if len(memberships) > 1 {
-		writeError(w, http.StatusBadRequest, "您隶属于多个单位，系统无法自动确定所属单位，请联系管理员")
+		writeError(w, http.StatusBadRequest, "您隶属于多个团队，系统无法自动确定所属团队，请联系管理员")
 		return
 	}
 	membership := memberships[0]
 	if membership.Role != "unit_admin" {
-		writeError(w, http.StatusForbidden, "需要二级管理员权限")
+		writeError(w, http.StatusForbidden, "需要团队管理员权限")
 		return
 	}
 	unit, err := s.db.GetUnit(r.Context(), membership.UnitID)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "单位不存在")
+		writeError(w, http.StatusNotFound, "团队不存在")
 		return
 	}
 	if unit.Disabled {
-		writeError(w, http.StatusBadRequest, "该单位已被禁用")
+		writeError(w, http.StatusBadRequest, "该团队已被禁用")
 		return
 	}
 	exists, err := s.db.UnitSharedStorageNameExists(r.Context(), unit.ID, name)
@@ -390,7 +390,7 @@ func (s *Server) handleCreateUnitSharedStorage(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if exists {
-		writeError(w, http.StatusConflict, "本单位已存在同名单位共享存储，请更换名称")
+		writeError(w, http.StatusConflict, "本团队已存在同名团队共享存储，请更换名称")
 		return
 	}
 	pvcName := unitSharedPVCName(name)
@@ -454,11 +454,11 @@ func (s *Server) handleUpdateUnitSharedStorage(w http.ResponseWriter, r *http.Re
 	}
 	rec, err := s.db.GetSharedStorage(r.Context(), id)
 	if err != nil || rec.Scope != "unit" {
-		writeError(w, http.StatusNotFound, "单位共享存储不存在")
+		writeError(w, http.StatusNotFound, "团队共享存储不存在")
 		return
 	}
 	if rec.UserID != u.ID || !s.isUnitAdmin(r, u, rec.UnitID) {
-		writeError(w, http.StatusForbidden, "仅创建者可编辑该单位共享存储")
+		writeError(w, http.StatusForbidden, "仅创建者可编辑该团队共享存储")
 		return
 	}
 	var req struct {
@@ -474,11 +474,11 @@ func (s *Server) handleUpdateUnitSharedStorage(w http.ResponseWriter, r *http.Re
 	}
 	unit, err := s.db.GetUnit(r.Context(), rec.UnitID)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "单位不存在")
+		writeError(w, http.StatusNotFound, "团队不存在")
 		return
 	}
 	if unit.Disabled {
-		writeError(w, http.StatusBadRequest, "该单位已被禁用")
+		writeError(w, http.StatusBadRequest, "该团队已被禁用")
 		return
 	}
 	oldSize := rec.SizeGi
@@ -519,11 +519,11 @@ func (s *Server) handleDeleteUnitSharedStorage(w http.ResponseWriter, r *http.Re
 	}
 	rec, err := s.db.GetSharedStorage(r.Context(), id)
 	if err != nil || rec.Scope != "unit" {
-		writeError(w, http.StatusNotFound, "单位共享存储不存在")
+		writeError(w, http.StatusNotFound, "团队共享存储不存在")
 		return
 	}
 	if rec.UserID != u.ID || !s.isUnitAdmin(r, u, rec.UnitID) {
-		writeError(w, http.StatusForbidden, "仅创建者可删除该单位共享存储")
+		writeError(w, http.StatusForbidden, "仅创建者可删除该团队共享存储")
 		return
 	}
 	if err := s.db.DeleteSharedStorageReserved(r.Context(), rec.ID); err != nil {

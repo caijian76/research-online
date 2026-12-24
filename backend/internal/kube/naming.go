@@ -6,7 +6,7 @@ import (
 )
 
 // 平台派生的 NodePort / 自定义端口 Service 统一使用 svc- 前缀；
-// headless Service 仍与主机名同名，用于同单位环境通过主机名互访。
+// headless Service 仍与主机名同名，用于同团队环境通过主机名互访。
 const ServiceNamePrefix = "svc-"
 
 const (

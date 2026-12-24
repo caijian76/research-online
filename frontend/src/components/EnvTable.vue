@@ -23,7 +23,7 @@
         <template #default="{ row }">
           {{ cpuCores(row.cpu_milli) }} 核 / {{ memGiB(row.mem_mi) }} GiB
           <div class="small muted">{{ row.rootpv ? `RootPV ${gi(row.storage_gi)} GiB` : '临时根目录' }}</div>
-          <div v-if="row.shm_enabled" class="small muted">大SHM {{ row.shm_mi }} MiB</div>
+          <div v-if="row.shm_enabled" class="small muted">SHM {{ row.shm_mi }} MiB</div>
           <div v-if="row.shared_storage_id" class="small muted">
             共享 {{ row.shared_storage_name || row.shared_pvc_name }} → {{ row.shared_mount_path }}{{ row.shared_read_only ? '（只读）' : '（读写）' }}
           </div>
@@ -121,11 +121,13 @@
           <div v-if="form.rootpv" class="tpl-hint" style="margin-bottom: 8px">
             存储只能增加，当前 {{ gi(editingRow.storage_gi) }} GiB · 增加后后台自动扩容 PVC
           </div>
+          <div class="tpl-section-title">共享内存（可选）</div>
           <div class="tpl-svc">
-            <div class="tpl-svc-name">大 shm</div>
+            <div class="tpl-svc-name shm-name">指定共享内存(shm)大小（默认 64MiB）</div>
             <el-switch v-model="form.shm_enabled" size="small" @change="onShmToggle" />
             <div class="tpl-svc-state" :style="form.shm_enabled ? '' : 'color:var(--el-text-color-secondary)'">{{ form.shm_enabled ? '● 启用' : '○ 关闭' }}</div>
             <el-input-number v-if="form.shm_enabled" v-model="form.shm_mi" :min="1" :max="shmMaxMi" :step="256" :precision="0" size="small" controls-position="right" style="width:110px" />
+            <span v-if="form.shm_enabled" class="shm-unit">MiB</span>
           </div>
           <div class="tpl-section-title">共享存储（可选）</div>
           <div class="tpl-svc">
@@ -140,7 +142,7 @@
                 <el-option v-for="s in envStorages" :key="s.id" :label="sharedStorageLabel(s)" :value="s.id">
                   <div class="shared-storage-option">
                     <span class="shared-storage-option-name">{{ s.name }}（{{ gi(s.size_gi) }} GiB{{ s.pvc_status === 'pending' ? '，创建中' : '' }}）</span>
-                    <el-tag size="small" :type="s.scope === 'unit' ? 'warning' : 'info'">{{ s.scope === 'unit' ? '单位' : '个人' }}</el-tag>
+                    <el-tag size="small" :type="s.scope === 'unit' ? 'warning' : 'info'">{{ s.scope === 'unit' ? '团队' : '个人' }}</el-tag>
                   </div>
                 </el-option>
               </el-select>
@@ -162,10 +164,10 @@
               </div>
             </div>
             <div v-if="envSharedReadOnlyForced" class="tpl-hint hint-warn" style="margin-bottom: 4px">
-              单位共享存储仅创建者可读写，其他成员只能只读挂载。
+              团队共享存储仅创建者可读写，其他成员只能只读挂载。
             </div>
             <div class="tpl-hint" style="margin-bottom: 10px">
-              目录不能为 /，且不能位于 /proc、/sys、/dev、/etc 下。个人共享存储容量计入个人存储额度，单位共享存储容量计入单位存储额度，挂载不重复占用。
+              目录不能为 /，且不能位于 /proc、/sys、/dev、/etc 下。个人共享存储容量计入个人存储额度，团队共享存储容量计入团队存储额度，挂载不重复占用。
             </div>
           </template>
           <div class="tpl-section-title">服务与端口</div>
@@ -593,6 +595,8 @@ async function remove(row) {
 .tpl-svc { display: flex; align-items: center; gap: 12px; padding: 5px 0; }
 .tpl-svc-name { width: 110px; font-size: 13px; flex-shrink: 0; }
 .tpl-svc-state, .tpl-svc-fixed { width: 56px; font-size: 12px; color: var(--el-color-primary); flex-shrink: 0; }
+.shm-name { width: auto; white-space: nowrap; }
+.shm-unit { font-size: 13px; color: var(--el-text-color-regular); }
 .tpl-sub-title { font-size: 13px; color: var(--el-text-color-primary); margin: 14px 0 6px; }
 .tpl-custom-row { display: flex; align-items: center; gap: 12px; padding: 4px 0; }
 .tpl-custom-row .tpl-svc-name { width: auto; min-width: 110px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

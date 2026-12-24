@@ -5,9 +5,9 @@
         <h2 class="page-title">科研环境</h2>
         <p class="page-sub">
           {{ auth.isAdmin
-            ? '平台内全部科研环境，仅供查看与运维；新建环境请由二级单位成员操作'
+            ? '平台内全部科研环境，仅供查看与运维；新建环境请由研发团队成员操作'
             : (auth.unitAdminUnits.length
-              ? '仅显示您个人创建的环境；单位内全部环境请前往「单位管理」查看'
+              ? '仅显示您个人创建的环境；团队内全部环境请前往「团队管理」查看'
               : '基于容器模板创建科研环境') }}
         </p>
       </div>
@@ -38,7 +38,7 @@
               <el-option v-for="t in filteredTemplates" :key="t.id" :label="t.name" :value="t.id">
                 <span>{{ t.name }}</span>
                 <span style="float: right">
-                  <el-tag v-if="t.scope === 'unit'" size="small" type="warning" style="margin-left: 4px">本单位</el-tag>
+                  <el-tag v-if="t.scope === 'unit'" size="small" type="warning" style="margin-left: 4px">本团队</el-tag>
                   <el-tag v-else size="small" type="info" style="margin-left: 4px">平台</el-tag>
                   <el-tag v-if="t.rootpv" size="small" type="success" style="margin-left: 4px">持久化</el-tag>
                   <el-tag v-if="t.ephemeral && allowEphemeral" size="small" type="info" style="margin-left: 4px">临时</el-tag>
@@ -98,11 +98,13 @@
           <div v-if="cpuHint || memHint || storageHint" class="tpl-hint hint-warn" style="margin-bottom: 8px">
             {{ cpuHint || memHint || storageHint }}
           </div>
+          <div class="tpl-section-title">共享内存（可选）</div>
           <div class="tpl-svc">
-            <div class="tpl-svc-name">大 shm</div>
+            <div class="tpl-svc-name shm-name">指定共享内存(shm)大小（默认 64MiB）</div>
             <el-switch v-model="form.shm_enabled" size="small" @change="onShmToggle" />
             <div class="tpl-svc-state" :style="form.shm_enabled ? '' : 'color:var(--el-text-color-secondary)'">{{ form.shm_enabled ? '● 启用' : '○ 关闭' }}</div>
             <el-input-number v-if="form.shm_enabled" v-model="form.shm_mi" :min="1" :max="shmMaxMi" :step="256" :precision="0" size="small" controls-position="right" style="width:110px" />
+            <span v-if="form.shm_enabled" class="shm-unit">MiB</span>
           </div>
           <div class="tpl-section-title">共享存储（可选）</div>
           <div class="tpl-svc">
@@ -117,12 +119,12 @@
                 <el-option v-for="s in sharedStorages" :key="s.id" :label="sharedStorageLabel(s)" :value="s.id">
                   <div class="shared-storage-option">
                     <span class="shared-storage-option-name">{{ s.name }}（{{ gi(s.size_gi) }} GiB{{ s.pvc_status === 'pending' ? '，创建中' : '' }}）</span>
-                    <el-tag size="small" :type="s.scope === 'unit' ? 'warning' : 'info'">{{ s.scope === 'unit' ? '单位' : '个人' }}</el-tag>
+                    <el-tag size="small" :type="s.scope === 'unit' ? 'warning' : 'info'">{{ s.scope === 'unit' ? '团队' : '个人' }}</el-tag>
                   </div>
                 </el-option>
               </el-select>
               <div v-if="!sharedStorages.length" class="tpl-hint hint-warn" style="margin-top: 6px">
-                暂无共享存储，请先到「共享存储」或「共享存储(单位)」页面创建。
+                暂无共享存储，请先到「共享存储」或「共享存储(团队)」页面创建。
               </div>
             </div>
             <div class="tpl-row tpl-2col">
@@ -139,10 +141,10 @@
               </div>
             </div>
             <div v-if="sharedReadOnlyForced" class="tpl-hint hint-warn" style="margin-bottom: 4px">
-              单位共享存储仅创建者可读写，其他成员只能只读挂载。
+              团队共享存储仅创建者可读写，其他成员只能只读挂载。
             </div>
             <div class="tpl-hint" style="margin-bottom: 10px">
-              目录不能为 /，且不能位于 /proc、/sys、/dev、/etc 下。个人共享存储容量计入个人存储额度，单位共享存储容量计入单位存储额度，挂载不重复占用。
+              目录不能为 /，且不能位于 /proc、/sys、/dev、/etc 下。个人共享存储容量计入个人存储额度，团队共享存储容量计入团队存储额度，挂载不重复占用。
             </div>
           </template>
           <div class="tpl-section-title">服务与端口</div>
@@ -395,7 +397,7 @@ async function loadOptions() {
 
 async function openCreate() {
   if (auth.isAdmin) {
-    ElMessage.warning('平台管理员仅可查看与运维环境，新建环境请由二级单位成员操作')
+    ElMessage.warning('平台管理员仅可查看与运维环境，新建环境请由研发团队成员操作')
     return
   }
   try {
@@ -404,11 +406,11 @@ async function openCreate() {
     return
   }
   if (!memberships.value.length) {
-    ElMessage.warning('您还没有加入任何单位，请联系管理员')
+    ElMessage.warning('您还没有加入任何团队，请联系管理员')
     return
   }
   if (memberships.value.length > 1) {
-    ElMessage.warning('您隶属于多个单位，系统无法自动确定所属单位，请联系管理员')
+    ElMessage.warning('您隶属于多个团队，系统无法自动确定所属团队，请联系管理员')
     return
   }
   form.unit_id = memberships.value[0].unit_id
@@ -681,6 +683,8 @@ onBeforeUnmount(() => { if (offEvents) offEvents() })
 .tpl-svc { display: flex; align-items: center; gap: 12px; padding: 5px 0; }
 .tpl-svc-name { width: 110px; font-size: 13px; flex-shrink: 0; }
 .tpl-svc-state, .tpl-svc-fixed { width: 56px; font-size: 12px; color: var(--el-color-primary); flex-shrink: 0; }
+.shm-name { width: auto; white-space: nowrap; }
+.shm-unit { font-size: 13px; color: var(--el-text-color-regular); }
 .tpl-sub-title { font-size: 13px; color: var(--el-text-color-primary); margin: 14px 0 6px; }
 .tpl-custom-row { display: flex; align-items: center; gap: 12px; padding: 4px 0; }
 .tpl-custom-row .tpl-svc-name { width: auto; min-width: 110px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

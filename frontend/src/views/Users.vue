@@ -3,7 +3,7 @@
     <div class="page-header">
       <div>
         <h2 class="page-title">用户管理</h2>
-        <p class="page-sub">平台账号、所属二级单位与账号状态（单位归属请在单位管理中调整）</p>
+        <p class="page-sub">平台账号、所属研发团队与账号状态（团队归属请在团队管理中调整）</p>
       </div>
       <el-button type="primary" @click="openCreate"><el-icon><Plus /></el-icon>&nbsp;新建用户</el-button>
     </div>
@@ -22,14 +22,14 @@
         <el-table-column label="角色" width="130">
           <template #default="{ row }">
             <el-tag size="small" :type="row.is_platform_admin ? 'danger' : (row.is_unit_admin ? 'warning' : 'info')">
-              {{ row.is_platform_admin ? '平台管理员' : (row.is_unit_admin ? '二级管理员' : '科研人员') }}
+              {{ row.is_platform_admin ? '平台管理员' : (row.is_unit_admin ? '团队管理员' : '科研人员') }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="所属二级单位" min-width="190">
+        <el-table-column label="所属研发团队" min-width="190">
           <template #default="{ row }">
             <span v-if="row.unit_names">{{ row.unit_names }}</span>
-            <span v-else class="muted">未加入二级单位</span>
+            <span v-else class="muted">未加入研发团队</span>
           </template>
         </el-table-column>
         <el-table-column label="状态" width="100">
@@ -67,33 +67,33 @@
         <el-form-item label="身份类型" required>
           <el-select v-model="form.identity" style="width: 100%">
             <el-option label="平台管理员" value="platform_admin" />
-            <el-option label="二级管理员" value="unit_admin" />
+            <el-option label="团队管理员" value="unit_admin" />
             <el-option label="科研人员" value="member" />
           </el-select>
           <div class="small muted" style="width: 100%; margin-top: 4px">
             {{ form.identity === 'platform_admin'
-              ? '拥有集群资源与全部二级单位的管理权限'
+              ? '拥有集群资源与全部研发团队的管理权限'
               : (form.identity === 'unit_admin'
-                ? '管理所属单位的人员与资源分配'
-                : '在所属单位内创建和使用科研环境') }}
+                ? '管理所属团队的人员与资源分配'
+                : '在所属团队内创建和使用科研环境') }}
           </div>
         </el-form-item>
-        <el-form-item v-if="!editing" label="所属单位" :required="form.identity !== 'platform_admin'">
+        <el-form-item v-if="!editing" label="所属团队" :required="form.identity !== 'platform_admin'">
           <el-select v-model="form.unit_id" :disabled="form.identity === 'platform_admin'" filterable
-            placeholder="请选择二级单位" style="width: 100%">
+            placeholder="请选择研发团队" style="width: 100%">
             <el-option v-for="unit in units" :key="unit.id" :label="unit.name" :value="unit.id" />
           </el-select>
           <div v-if="!units.length" class="small muted" style="width: 100%; margin-top: 4px">
-            暂无二级单位，请先在「二级单位」中创建
+            暂无研发团队，请先在「研发团队」中创建
           </div>
         </el-form-item>
-        <el-form-item v-else label="所属单位">
-          <el-input :model-value="editing.unit_names || '未加入二级单位'" disabled />
+        <el-form-item v-else label="所属团队">
+          <el-input :model-value="editing.unit_names || '未加入研发团队'" disabled />
           <div class="small muted" style="width: 100%; margin-top: 4px">
-            单位信息不可修改；身份类型变更会同步到该用户所在单位
+            团队信息不可修改；身份类型变更会同步到该用户所在团队
           </div>
           <div v-if="form.identity !== 'platform_admin' && !editing.unit_names" class="small muted" style="width: 100%; margin-top: 4px">
-            该用户尚未加入二级单位；请先在单位管理中为其添加单位
+            该用户尚未加入研发团队；请先在团队管理中为其添加团队
           </div>
         </el-form-item>
         <el-form-item v-if="editing" label="禁用账号">
@@ -173,11 +173,11 @@ async function save() {
   }
   if (form.identity !== 'platform_admin') {
     if (editing.value && !editing.value.unit_names) {
-      ElMessage.warning('该用户未加入二级单位；编辑用户不能调整单位，请先在单位管理中为其添加单位')
+      ElMessage.warning('该用户未加入研发团队；编辑用户不能调整团队，请先在团队管理中为其添加团队')
       return
     }
     if (!editing.value && !form.unit_id) {
-      ElMessage.warning('二级管理员和科研人员必须选择所属二级单位')
+      ElMessage.warning('团队管理员和科研人员必须选择所属研发团队')
       return
     }
   }
@@ -216,7 +216,7 @@ async function save() {
 async function removeUser(row) {
   try {
     await ElMessageBox.confirm(
-      `确定删除用户「${row.display_name || row.username}」吗？删除后该账号及其二级单位归属将一并移除，且不可恢复。`,
+      `确定删除用户「${row.display_name || row.username}」吗？删除后该账号及其研发团队归属将一并移除，且不可恢复。`,
       '删除用户',
       { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消', confirmButtonClass: 'el-button--danger' }
     )

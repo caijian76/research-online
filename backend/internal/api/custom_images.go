@@ -43,7 +43,7 @@ func (s *Server) imageManageScope(w http.ResponseWriter, r *http.Request, u *mod
 		}
 	}
 	if len(units) == 0 {
-		writeError(w, http.StatusForbidden, "需要平台管理员或二级管理员权限")
+		writeError(w, http.StatusForbidden, "需要平台管理员或团队管理员权限")
 		return false, nil, false
 	}
 	return false, units, true
@@ -51,7 +51,7 @@ func (s *Server) imageManageScope(w http.ResponseWriter, r *http.Request, u *mod
 
 func (s *Server) imageCreateScope(w http.ResponseWriter, r *http.Request, u *models.User) ([]int64, bool) {
 	if u.IsPlatformAdmin {
-		writeError(w, http.StatusForbidden, "平台管理员不属于二级单位，不能创建自定义镜像，请由快照所属单位的二级管理员创建")
+		writeError(w, http.StatusForbidden, "平台管理员不属于研发团队，不能创建自定义镜像，请由快照所属团队的管理员创建")
 		return nil, false
 	}
 	ms, err := s.db.ListUserMemberships(r.Context(), u.ID)
@@ -66,7 +66,7 @@ func (s *Server) imageCreateScope(w http.ResponseWriter, r *http.Request, u *mod
 		}
 	}
 	if len(units) == 0 {
-		writeError(w, http.StatusForbidden, "需要二级管理员权限")
+		writeError(w, http.StatusForbidden, "需要团队管理员权限")
 		return nil, false
 	}
 	return units, true

@@ -337,8 +337,8 @@ func (c *Client) EnsureUnitNamespace(ctx context.Context, name, slug, namespace 
 		return err
 	}
 
-	// 预留少量平台构建资源配额，避免单位配额用满时无法创建镜像构建 Job 与临时 PVC；
-	// 用户环境额度仍由平台数据库按单位上限严格校验。
+	// 预留少量平台构建资源配额，避免团队配额用满时无法创建镜像构建 Job 与临时 PVC；
+	// 用户环境额度仍由平台数据库按团队上限严格校验。
 	const (
 		buildReserveCPUMilli = int64(2000)
 		buildReserveMemMi    = int64(2048)
@@ -763,7 +763,7 @@ func (c *Client) ensureService(ctx context.Context, e *models.Environment, kind 
 	return c.cs.CoreV1().Services(e.Namespace).Create(ctx, svc, metav1.CreateOptions{})
 }
 
-// ensureHeadlessService 为环境创建与主机名同名的 headless Service，使同一单位
+// ensureHeadlessService 为环境创建与主机名同名的 headless Service，使同一团队
 // （命名空间）内的其他环境能直接用「主机名」解析到该 Pod 的 IP。
 //
 // 必须是 headless：普通 ClusterIP 由 kube-proxy 只在 TCP/UDP 上做 DNAT，

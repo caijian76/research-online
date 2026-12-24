@@ -3,7 +3,7 @@
     <div class="page-header">
       <div>
         <h2 class="page-title">平台设置</h2>
-        <p class="page-sub">控制平台可分配给二级单位的总资源上限</p>
+        <p class="page-sub">控制平台可分配给研发团队的总资源上限</p>
       </div>
     </div>
 
@@ -11,7 +11,7 @@
       <h3 class="panel-title">平台总资源</h3>
       <el-alert type="info" :closable="false" show-icon style="margin-bottom: 18px">
         集群节点可分配：CPU {{ cpuCores(overview.cluster_cpu_milli) }} 核 · 内存 {{ memGiB(overview.cluster_mem_mi) }} GiB；
-        已分配给单位：CPU {{ cpuCores(overview.allocated?.cpu_milli) }} 核 · 内存 {{ memGiB(overview.allocated?.mem_mi) }} GiB · 存储 {{ gi(overview.allocated?.storage_gi) }} GiB。
+        已分配给团队：CPU {{ cpuCores(overview.allocated?.cpu_milli) }} 核 · 内存 {{ memGiB(overview.allocated?.mem_mi) }} GiB · 存储 {{ gi(overview.allocated?.storage_gi) }} GiB。
         平台上限不能低于已分配量。
       </el-alert>
       <el-form class="settings-form" :model="form" label-width="170px" label-position="left">

@@ -9,7 +9,7 @@
 - 鉴权：除公开接口外均需 `Authorization: Bearer <token>`。
   - WebSocket 端点（`/api/events`、`webssh`）额外支持 `?token=` 查询参数。
   - VNC/Coder/Jupyter 代理使用 `POST proxy-session` 下发的 Cookie，不走 Bearer。
-- 权限层级：匿名 → 登录用户 → 平台管理员（`/api/admin`）；单位内操作再校验 `unit_admin`；环境操作限本人 / 单位管理员 / 平台管理员。
+- 权限层级：匿名 → 登录用户 → 平台管理员（`/api/admin`）；团队内操作再校验 `unit_admin`；环境操作限本人 / 团队管理员 / 平台管理员。
 - 所有成功的写操作会通过 `/api/events` 广播变更信号。
 - 时间字段均为 RFC3339。
 
@@ -24,8 +24,8 @@
 | display_name | string | |
 | email | string | |
 | is_platform_admin | bool | |
-| is_unit_admin | bool | 是否任一单位的二级管理员 |
-| unit_names | string? | 所属单位名称，逗号分隔（列表接口填充） |
+| is_unit_admin | bool | 是否任一团队的管理员 |
+| unit_names | string? | 所属团队名称，逗号分隔（列表接口填充） |
 | disabled | bool | |
 | created_at | time | |
 
@@ -44,12 +44,12 @@
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | id, name, slug, namespace, description | string/int64 | |
-| cpu_milli, mem_mi, storage_gi | int64 | 单位上限 |
+| cpu_milli, mem_mi, storage_gi | int64 | 团队上限 |
 | disabled | bool | |
 | created_at | time | |
 | member_count, env_count | int | UnitView |
 | used_cpu_milli, used_mem_mi, used_storage_gi | int64 | UnitView，运行中用量（存储含共享存储） |
-| allocated_storage_gi | int64 | UnitView，已分配存储额度（成员存储配额合计 + 单位共享存储容量） |
+| allocated_storage_gi | int64 | UnitView，已分配存储额度（成员存储配额合计 + 团队共享存储容量） |
 
 ### Template
 
@@ -63,8 +63,8 @@
 | ssh_port, vnc_port, coder_port, jupyter_port | int32 | 容器端口 |
 | custom_image_id | int64? | 绑定的自定义镜像 ID |
 | custom_image_name, custom_image_tag, custom_image_status | string? | 列表/详情填充 |
-| scope | string | `platform`（平台模板）/ `unit`（本单位模板） |
-| unit_id | int64? | 本单位模板所属单位 ID |
+| scope | string | `platform`（平台模板）/ `unit`（本团队模板） |
+| unit_id | int64? | 本团队模板所属团队 ID |
 | unit_name, created_by_name | string? | 填充字段 |
 | created_by | int64 | 创建者用户 ID |
 | services | array | `[{id?, name, port, description}]` |
@@ -115,7 +115,7 @@
 - **AuditLog**：`id, user_id, username, action, target, detail, created_at`
 - **PlatformLimits**：`cpu_milli, mem_mi, storage_gi, ephemeral_storage_mi, allow_ephemeral`
 - **Overview**：`nodes[{name, cpu_milli, mem_mi, ready, role}], cluster_cpu_milli, cluster_mem_mi, platform_limits{}, allocated{}, unit_count, user_count, env_count, running_env_count, storage_class, shared_storage_class`
-- **Usage**：`cpu_milli, mem_mi, storage_gi, storage_allocated_gi?, env_count`（`storage_allocated_gi` 为单位已分配总额度，包含成员存储配额与单位共享存储）
+- **Usage**：`cpu_milli, mem_mi, storage_gi, storage_allocated_gi?, env_count`（`storage_allocated_gi` 为团队已分配总额度，包含成员存储配额与团队共享存储）
 
 ## 2. 公开接口
 
@@ -177,10 +177,10 @@
 }
 ```
 
-- `unit_id` 可省略，服务端按成员关系确定所属单位。
+- `unit_id` 可省略，服务端按成员关系确定所属团队。
 - `name` 留空时按「用户名-哈希」自动生成主机名；规格省略时取模板默认值。
 - `services` 省略表示全部启用；密码省略则随机生成（root 6–64 位、VNC 6–8 位、Coder/Jupyter ≤8 位字母数字）。
-- `shared_storage_id` 可为个人共享存储或本单位单位共享存储；单位共享存储仅其创建者可选择 `shared_read_only=false`，其他成员强制只读。
+- `shared_storage_id` 可为个人共享存储或本团队的团队共享存储；团队共享存储仅其创建者可选择 `shared_read_only=false`，其他成员强制只读。
 - 响应 201 `EnvironmentView`（含 ssh/vnc/coder/jupyter 连接与密码）。
 
 ### 详情
@@ -254,7 +254,7 @@
 
 ### 可挂载共享存储
 
-`GET /api/environments/{id}/shared-storages` → 该环境所属用户的个人共享存储 + 该单位下的单位共享存储（`SharedStorage[]`）
+`GET /api/environments/{id}/shared-storages` → 该环境所属用户的个人共享存储 + 该团队下的团队共享存储（`SharedStorage[]`）
 
 ## 6. 共享存储（平台管理员不可用）
 
@@ -264,14 +264,14 @@
 | `POST /api/shared-storages` | `{name, size_gi}`（名称 2–32 位小写字母/数字/连字符） | 201 `SharedStorage` |
 | `PATCH /api/shared-storages/{id}` | `{size_gi}`（只能扩容） | `SharedStorage` |
 | `DELETE /api/shared-storages/{id}` | — | `{message:"共享存储已删除"}` |
-| `GET /api/unit-shared-storages` | — | 当前用户所属单位的 `SharedStorage[]`（`scope=unit`） |
-| `POST /api/unit-shared-storages` | `{name, size_gi}`（仅二级管理员；占用单位未分配存储额度：单位上限 − 成员配额合计 − 已有单位共享存储，不可超分，不占用个人配额） | 201 `SharedStorage` |
-| `PATCH /api/unit-shared-storages/{id}` | `{size_gi}`（仅创建者；只能扩容；同样校验单位未分配存储额度） | `SharedStorage` |
+| `GET /api/unit-shared-storages` | — | 当前用户所属团队的 `SharedStorage[]`（`scope=unit`） |
+| `POST /api/unit-shared-storages` | `{name, size_gi}`（仅团队管理员；占用团队未分配存储额度：团队上限 − 成员配额合计 − 已有团队共享存储，不可超分，不占用个人配额） | 201 `SharedStorage` |
+| `PATCH /api/unit-shared-storages/{id}` | `{size_gi}`（仅创建者；只能扩容；同样校验团队未分配存储额度） | `SharedStorage` |
 | `DELETE /api/unit-shared-storages/{id}` | —（仅创建者） | `{message:"共享存储已删除"}` |
 
-单位共享存储仅创建者可在环境中读写挂载并扩容/删除，本单位其他成员只能只读挂载；环境创建/编辑时非创建者传入 `shared_read_only=false` 返回 400。
+团队共享存储仅创建者可在环境中读写挂载并扩容/删除，本团队其他成员只能只读挂载；环境创建/编辑时非创建者传入 `shared_read_only=false` 返回 400。
 
-## 7. 单位内管理（平台管理员 / 该单位二级管理员）
+## 7. 团队内管理（平台管理员 / 该团队的管理员）
 
 | 接口 | 请求 | 响应 |
 |---|---|---|
@@ -281,15 +281,15 @@
 | `PATCH /api/units/{id}/members/{uid}` | `{role, cpu_milli, mem_mi, storage_gi, password?, display_name?}` | `Membership` |
 | `DELETE /api/units/{id}/members/{uid}` | — | `{message:"成员已移除"}` |
 | `GET /api/units/{id}/environments` | — | `Environment[]` |
-| `GET /api/units/{id}/templates` | — | 本单位模板 `Template[]`（含停用） |
+| `GET /api/units/{id}/templates` | — | 本团队模板 `Template[]`（含停用） |
 | `POST /api/units/{id}/templates` | `Template`（`scope=unit`、`unit_id` 由后端强制写入） | 201 `Template` |
-| `PATCH /api/units/{id}/templates/{tid}` | `Template` | `Template`（仅可编辑本单位模板） |
+| `PATCH /api/units/{id}/templates/{tid}` | `Template` | `Template`（仅可编辑本团队模板） |
 | `DELETE /api/units/{id}/templates/{tid}` | — | `{message:"模板已删除"}` |
 
 约束：
 
-- 成员配额不得超过单位上限；存储配额不可超分（成员存储配额合计 + 单位共享存储容量 ≤ 单位存储上限）。
-- 单位至少保留 1 名二级管理员。
+- 成员配额不得超过团队上限；存储配额不可超分（成员存储配额合计 + 团队共享存储容量 ≤ 团队存储上限）。
+- 团队至少保留 1 名团队管理员。
 - 成员仍有环境或共享存储时不可移除。
 
 ## 8. 平台管理员（/api/admin）
@@ -302,7 +302,7 @@
 | `GET /api/admin/units` | — | `UnitView[]` |
 | `POST /api/admin/units` | `{name, slug, description, cpu_milli, mem_mi, storage_gi, disabled}`（slug 2–32 位小写字母/数字/连字符） | 201 `Unit`（同时创建 K8s namespace、配额与 lxcfs label） |
 | `PATCH /api/admin/units/{id}` | 同 POST | `Unit` |
-| `DELETE /api/admin/units/{id}` | — | `{message:"单位已删除"}`（须无环境与共享存储） |
+| `DELETE /api/admin/units/{id}` | — | `{message:"团队已删除"}`（须无环境与共享存储） |
 | `GET /api/admin/users` | — | `User[]`（含 unit_names） |
 | `POST /api/admin/users` | `{username, password, display_name, email, role(platform_admin/unit_admin/member), unit_id, is_platform_admin}` | 201 `User` |
 | `PATCH /api/admin/users/{id}` | `{display_name, email, is_platform_admin?, disabled?, password?, role?}` | `User` |
@@ -315,23 +315,23 @@
 | `GET /api/admin/audit-logs` | query：`page`(≥1)、`page_size`(默认 20，≤500)、`username`、`action`、`keyword`、`from`、`to`(RFC3339) | `{items: AuditLog[], total, page, page_size}` |
 | `DELETE /api/admin/audit-logs` | query：`days`(默认 7，1–3650)、`dry_run=1` | dry_run：`{days, cutoff, count, dry_run:true}`；实际删除：`{days, cutoff, deleted}` |
 
-## 8.1 自定义镜像（查看/管理：平台管理员；创建：二级管理员）
+## 8.1 自定义镜像（查看/管理：平台管理员；创建：团队管理员）
 
 | 接口 | 请求 | 响应 |
 |---|---|---|
-| `GET /api/custom-images` | query：`status` 可选 | `CustomImage[]`；平台管理员看全部，二级管理员看本单位创建的镜像 |
+| `GET /api/custom-images` | query：`status` 可选 | `CustomImage[]`；平台管理员看全部，团队管理员看本团队创建的镜像 |
 | `GET /api/custom-images/{id}` | — | `CustomImage` |
-| `GET /api/custom-images/source-snapshots` | — | `SourceSnapshot[]`（已就绪、可制作的 RootPV 环境快照；仅二级管理员，仅返回本单位快照） |
-| `POST /api/custom-images` | `{snapshot_id, name, description, tag, confirm_publication}` | 202 `CustomImage`（status=queued，后台 Job 异步制作；仅快照所属单位的二级管理员，平台管理员返回 403） |
+| `GET /api/custom-images/source-snapshots` | — | `SourceSnapshot[]`（已就绪、可制作的 RootPV 环境快照；仅团队管理员，仅返回本团队快照） |
+| `POST /api/custom-images` | `{snapshot_id, name, description, tag, confirm_publication}` | 202 `CustomImage`（status=queued，后台 Job 异步制作；仅快照所属团队的团队管理员，平台管理员返回 403） |
 | `POST /api/custom-images/{id}/retire` | — | `CustomImage`（下架；被模板引用时 409） |
 | `POST /api/custom-images/{id}/republish` | — | `CustomImage`（重新上架；仅 `retired` 状态可用） |
 | `DELETE /api/custom-images/{id}` | — | `CustomImage`（物理删除；被模板或环境引用时 409；tag 永久不可复用） |
 
-平台管理员仍可查看全部自定义镜像、下架/上架/删除镜像以及在平台模板中绑定镜像，但不能创建新镜像（构建会消耗来源单位命名空间的预留资源）。
+平台管理员仍可查看全部自定义镜像、下架/上架/删除镜像以及在平台模板中绑定镜像，但不能创建新镜像（构建会消耗来源团队命名空间的预留资源）。
 
 模板接口新增 `custom_image_id`：选择自定义镜像时由后端把 `image` 固定为镜像 digest，同时返回 `image_display`（`repository:tag`）用于页面展示；环境创建时 `image` 保存外部镜像 tag 地址或自定义镜像的 `repository:tag`，Pod 按该引用拉取镜像，同时记录解析后的 digest 供后续制作自定义镜像使用。
 
-模板可见性：`scope=platform` 的平台模板对所有用户可见；`scope=unit` 的本单位模板仅所属单位成员可见且只能由本单位二级管理员维护。
+模板可见性：`scope=platform` 的平台模板对所有用户可见；`scope=unit` 的本团队模板仅所属团队成员可见且只能由本团队的管理员维护。
 
 制作期间来源快照和来源环境禁止删除；环境运行不受影响。
 

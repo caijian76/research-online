@@ -59,13 +59,13 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request, u *mod
 	var unit *models.Unit
 	if !isAdmin {
 		if req.UnitID <= 0 {
-			writeError(w, http.StatusBadRequest, "二级管理员和科研人员必须选择所属二级单位")
+			writeError(w, http.StatusBadRequest, "团队管理员和科研人员必须选择所属研发团队")
 			return
 		}
 		var err error
 		unit, err = s.db.GetUnit(r.Context(), req.UnitID)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "所属二级单位不存在")
+			writeError(w, http.StatusBadRequest, "所属研发团队不存在")
 			return
 		}
 	}
@@ -122,7 +122,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request, u *mod
 			}
 			if len(memberships) == 0 {
 				if target.IsPlatformAdmin || role == "unit_admin" {
-					writeError(w, http.StatusBadRequest, "该用户未加入二级单位；编辑用户不能修改单位信息，请先在单位管理中为其添加单位")
+					writeError(w, http.StatusBadRequest, "该用户未加入研发团队；编辑用户不能修改团队信息，请先在团队管理中为其添加团队")
 					return
 				}
 			} else {
@@ -464,7 +464,7 @@ func (s *Server) applyTemplateCustomImage(r *http.Request, t *models.Template, a
 			return "只能选择已发布的自定义镜像"
 		}
 		if allowedUnitID != nil && (img.OwnerUnitID == nil || *img.OwnerUnitID != *allowedUnitID) {
-			return "单位模板只能选择本单位创建的自定义镜像"
+			return "团队模板只能选择本团队创建的自定义镜像"
 		}
 		if img.ManifestDigest == "" {
 			return "自定义镜像缺少 digest，不能绑定"

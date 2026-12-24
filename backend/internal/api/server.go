@@ -208,7 +208,7 @@ func scopesForWrite(method, path string) []string {
 		return []string{"storages", "overview", "unit", "units", "environments", "env"}
 	}
 	switch {
-	// 单位成员/单位本身 → 单位详情 + 概览 + 单位列表
+	// 团队成员/团队本身 → 团队详情 + 概览 + 团队列表
 	case strings.HasPrefix(path, "/api/units/") ||
 		strings.HasPrefix(path, "/api/admin/units"):
 		if strings.Contains(path, "/templates") {
@@ -319,7 +319,7 @@ func (s *Server) unitAccess(r *http.Request, u *models.User, unitID int64) (*mod
 	}
 	m, err := s.db.GetMembership(r.Context(), unitID, u.ID)
 	if err != nil {
-		return nil, errors.New("无权访问该单位")
+		return nil, errors.New("无权访问该团队")
 	}
 	return m, nil
 }

@@ -14,7 +14,7 @@ import (
 
 var slugRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$`)
 
-// soleUnitAdmin 报告该单位当前是否只剩一名二级管理员；调用方仅对“将被降级/移除的管理员”使用。
+// soleUnitAdmin 报告该团队当前是否只剩一名团队管理员；调用方仅对“将被降级/移除的管理员”使用。
 func (s *Server) soleUnitAdmin(ctx context.Context, unitID int64) bool {
 	members, _ := s.db.ListMembers(ctx, unitID)
 	admins := 0
@@ -69,7 +69,7 @@ func (s *Server) handleCreateUnit(w http.ResponseWriter, r *http.Request, u *mod
 	req.Name = strings.TrimSpace(req.Name)
 	req.Slug = strings.TrimSpace(strings.ToLower(req.Slug))
 	if req.Name == "" || !slugRe.MatchString(req.Slug) {
-		writeError(w, http.StatusBadRequest, "单位名称不能为空；标识只能包含小写字母、数字和短横线（2-32 位）")
+		writeError(w, http.StatusBadRequest, "团队名称不能为空；标识只能包含小写字母、数字和短横线（2-32 位）")
 		return
 	}
 	if req.CPUMilli <= 0 || req.MemMi <= 0 || req.StorageGi <= 0 {
@@ -81,7 +81,7 @@ func (s *Server) handleCreateUnit(w http.ResponseWriter, r *http.Request, u *mod
 		return
 	}
 	if _, err := s.db.GetUnitBySlug(r.Context(), req.Slug); err == nil {
-		writeError(w, http.StatusBadRequest, "单位标识已存在")
+		writeError(w, http.StatusBadRequest, "团队标识已存在")
 		return
 	}
 	ns := s.kube.UnitNamespace(req.Slug)
@@ -92,7 +92,7 @@ func (s *Server) handleCreateUnit(w http.ResponseWriter, r *http.Request, u *mod
 			writeError(w, http.StatusBadRequest, qe.Message)
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "创建单位失败: "+err.Error())
+		writeError(w, http.StatusInternalServerError, "创建团队失败: "+err.Error())
 		return
 	}
 	if err := s.kube.EnsureUnitNamespace(r.Context(), req.Name, req.Slug, ns, req.CPUMilli, req.MemMi, req.StorageGi); err != nil {
@@ -100,7 +100,7 @@ func (s *Server) handleCreateUnit(w http.ResponseWriter, r *http.Request, u *mod
 		if _, rbErr := s.db.DeleteUnitReserved(r.Context(), unit.ID); rbErr != nil {
 			log.Printf("rollback unit reservation %d: %v", unit.ID, rbErr)
 		}
-		writeError(w, http.StatusInternalServerError, "创建单位命名空间失败: "+err.Error())
+		writeError(w, http.StatusInternalServerError, "创建团队命名空间失败: "+err.Error())
 		return
 	}
 	s.db.Audit(r.Context(), u.ID, u.Username, "create_unit", unit.Name, ns)
@@ -115,7 +115,7 @@ func (s *Server) handleUpdateUnit(w http.ResponseWriter, r *http.Request, u *mod
 	}
 	unit, err := s.db.GetUnit(r.Context(), id)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "单位不存在")
+		writeError(w, http.StatusNotFound, "团队不存在")
 		return
 	}
 	var req unitRequest
@@ -125,7 +125,7 @@ func (s *Server) handleUpdateUnit(w http.ResponseWriter, r *http.Request, u *mod
 	}
 	req.Name = strings.TrimSpace(req.Name)
 	if req.Name == "" {
-		writeError(w, http.StatusBadRequest, "单位名称不能为空")
+		writeError(w, http.StatusBadRequest, "团队名称不能为空")
 		return
 	}
 	if req.CPUMilli <= 0 || req.MemMi <= 0 || req.StorageGi <= 0 {
@@ -150,7 +150,7 @@ func (s *Server) handleUpdateUnit(w http.ResponseWriter, r *http.Request, u *mod
 		if rbErr := s.db.RollbackUnitLimits(r.Context(), oldUnit); rbErr != nil {
 			log.Printf("rollback unit limits %d: %v", oldUnit.ID, rbErr)
 		}
-		writeError(w, http.StatusInternalServerError, "更新单位资源配额失败: "+err.Error())
+		writeError(w, http.StatusInternalServerError, "更新团队资源配额失败: "+err.Error())
 		return
 	}
 	s.db.Audit(r.Context(), u.ID, u.Username, "update_unit", unit.Name, "")
@@ -176,7 +176,7 @@ func (s *Server) handleDeleteUnit(w http.ResponseWriter, r *http.Request, u *mod
 			return
 		}
 		if errors.Is(err, db.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "单位不存在")
+			writeError(w, http.StatusNotFound, "团队不存在")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -184,11 +184,11 @@ func (s *Server) handleDeleteUnit(w http.ResponseWriter, r *http.Request, u *mod
 	}
 	if err := s.kube.DeleteUnitNamespace(r.Context(), unit.Namespace); err != nil {
 		log.Printf("delete unit namespace %s: %v", unit.Namespace, err)
-		writeError(w, http.StatusInternalServerError, "删除单位命名空间失败: "+err.Error())
+		writeError(w, http.StatusInternalServerError, "删除团队命名空间失败: "+err.Error())
 		return
 	}
 	s.db.Audit(r.Context(), u.ID, u.Username, "delete_unit", unit.Name, unit.Namespace)
-	writeJSON(w, http.StatusOK, map[string]string{"message": "单位已删除"})
+	writeJSON(w, http.StatusOK, map[string]string{"message": "团队已删除"})
 }
 
 func (s *Server) handleGetUnit(w http.ResponseWriter, r *http.Request, u *models.User) {
@@ -204,7 +204,7 @@ func (s *Server) handleGetUnit(w http.ResponseWriter, r *http.Request, u *models
 	}
 	unit, err := s.db.GetUnit(r.Context(), id)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "单位不存在")
+		writeError(w, http.StatusNotFound, "团队不存在")
 		return
 	}
 	unitUsage, _ := s.db.UsageByUnit(r.Context(), id)
@@ -232,7 +232,7 @@ func (s *Server) handleListMembers(w http.ResponseWriter, r *http.Request, u *mo
 		return
 	}
 	if !s.isUnitAdmin(r, u, id) {
-		writeError(w, http.StatusForbidden, "需要该单位的二级管理员权限")
+		writeError(w, http.StatusForbidden, "需要该团队的管理员权限")
 		return
 	}
 	members, err := s.db.ListMembers(r.Context(), id)
@@ -250,12 +250,12 @@ func (s *Server) handleCreateMember(w http.ResponseWriter, r *http.Request, u *m
 		return
 	}
 	if !s.isUnitAdmin(r, u, unitID) {
-		writeError(w, http.StatusForbidden, "需要该单位的二级管理员权限")
+		writeError(w, http.StatusForbidden, "需要该团队的管理员权限")
 		return
 	}
 	unit, err := s.db.GetUnit(r.Context(), unitID)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "单位不存在")
+		writeError(w, http.StatusNotFound, "团队不存在")
 		return
 	}
 	var req struct {
@@ -285,7 +285,7 @@ func (s *Server) handleCreateMember(w http.ResponseWriter, r *http.Request, u *m
 		return
 	}
 	if req.CPUMilli > unit.CPUMilli || req.MemMi > unit.MemMi || req.StorageGi > unit.StorageGi {
-		writeError(w, http.StatusBadRequest, "成员资源上限不能超过单位资源上限")
+		writeError(w, http.StatusBadRequest, "成员资源上限不能超过团队资源上限")
 		return
 	}
 	if len(req.Password) < 8 {
@@ -326,7 +326,7 @@ func (s *Server) handleUpdateMember(w http.ResponseWriter, r *http.Request, u *m
 		return
 	}
 	if !s.isUnitAdmin(r, u, unitID) {
-		writeError(w, http.StatusForbidden, "需要该单位的二级管理员权限")
+		writeError(w, http.StatusForbidden, "需要该团队的管理员权限")
 		return
 	}
 	target, err := s.db.GetUserByID(r.Context(), userID)
@@ -356,16 +356,16 @@ func (s *Server) handleUpdateMember(w http.ResponseWriter, r *http.Request, u *m
 	}
 	unit, err := s.db.GetUnit(r.Context(), unitID)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "单位不存在")
+		writeError(w, http.StatusNotFound, "团队不存在")
 		return
 	}
 	if req.CPUMilli > unit.CPUMilli || req.MemMi > unit.MemMi || req.StorageGi > unit.StorageGi {
-		writeError(w, http.StatusBadRequest, "成员资源上限不能超过单位资源上限")
+		writeError(w, http.StatusBadRequest, "成员资源上限不能超过团队资源上限")
 		return
 	}
 	if req.Password != "" {
 		if !u.IsPlatformAdmin && target.IsPlatformAdmin {
-			writeError(w, http.StatusForbidden, "二级管理员不能重置平台管理员密码")
+			writeError(w, http.StatusForbidden, "团队管理员不能重置平台管理员密码")
 			return
 		}
 		if len(req.Password) < 8 {
@@ -385,7 +385,7 @@ func (s *Server) handleUpdateMember(w http.ResponseWriter, r *http.Request, u *m
 			return
 		}
 		if errors.Is(err, db.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "该用户不在本单位")
+			writeError(w, http.StatusNotFound, "该用户不在本团队")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -407,7 +407,7 @@ func (s *Server) handleDeleteMember(w http.ResponseWriter, r *http.Request, u *m
 		return
 	}
 	if !s.isUnitAdmin(r, u, unitID) {
-		writeError(w, http.StatusForbidden, "需要该单位的二级管理员权限")
+		writeError(w, http.StatusForbidden, "需要该团队的管理员权限")
 		return
 	}
 	if userID == u.ID {
@@ -420,7 +420,7 @@ func (s *Server) handleDeleteMember(w http.ResponseWriter, r *http.Request, u *m
 		return
 	}
 	if target.IsPlatformAdmin && !u.IsPlatformAdmin {
-		writeError(w, http.StatusForbidden, "二级管理员不能移除平台管理员")
+		writeError(w, http.StatusForbidden, "团队管理员不能移除平台管理员")
 		return
 	}
 	if err := s.db.DeleteMemberReserved(r.Context(), unitID, userID); err != nil {
@@ -435,7 +435,7 @@ func (s *Server) handleDeleteMember(w http.ResponseWriter, r *http.Request, u *m
 			return
 		}
 		if errors.Is(err, db.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "该用户不在本单位")
+			writeError(w, http.StatusNotFound, "该用户不在本团队")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -452,7 +452,7 @@ func (s *Server) handleListUnitEnvironments(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if !s.isUnitAdmin(r, u, unitID) {
-		writeError(w, http.StatusForbidden, "需要该单位的二级管理员权限")
+		writeError(w, http.StatusForbidden, "需要该团队的管理员权限")
 		return
 	}
 	list, err := s.db.ListEnvironmentsWithNames(r.Context(), unitID, 0)

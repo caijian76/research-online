@@ -2,33 +2,33 @@
   <div class="page">
     <div class="page-header">
       <div>
-        <h2 class="page-title">共享存储(单位)</h2>
+        <h2 class="page-title">共享存储(团队)</h2>
         <p class="page-sub">
-          创建单位级 ReadWriteMany 共享存储；创建者可在科研环境中读写挂载，本单位其他成员只能只读挂载。
+          创建团队级 ReadWriteMany 共享存储；创建者可在科研环境中读写挂载，本团队其他成员只能只读挂载。
         </p>
       </div>
       <div v-if="unit">
         <el-button type="primary" @click="openCreate">
-          <el-icon><Plus /></el-icon>&nbsp;新建单位共享存储
+          <el-icon><Plus /></el-icon>&nbsp;新建团队共享存储
         </el-button>
       </div>
     </div>
 
     <div v-if="!unit" class="panel">
-      <el-empty description="您不是单位的二级管理员" />
+      <el-empty description="您不是团队管理员" />
     </div>
 
     <template v-else>
       <div class="quota-card">
         <div class="quota-main">
-          <span class="quota-label">单位存储配额</span>
+          <span class="quota-label">团队存储配额</span>
           <span class="quota-value">已用 {{ gi(unitUsedStorageGi) }} / {{ gi(unit.storage_gi) }} GiB</span>
           <span class="quota-free">可用 {{ gi(freeStorageGi) }} GiB</span>
         </div>
         <el-progress :percentage="pct(unitUsedStorageGi, unit.storage_gi)" :stroke-width="6" color="#059669" />
         <div class="small muted" style="margin-top: 6px">
-          已用 = 成员配额已分配 {{ gi(memberAllocatedStorageGi) }} GiB + 单位共享存储 {{ gi(unitSharedStorageGi) }} GiB。
-          单位共享存储直接从单位未分配存储配额中获取，不占用二级管理员个人配额。
+          已用 = 成员配额已分配 {{ gi(memberAllocatedStorageGi) }} GiB + 团队共享存储 {{ gi(unitSharedStorageGi) }} GiB。
+          团队共享存储直接从团队未分配存储配额中获取，不占用团队管理员个人配额。
         </div>
       </div>
 
@@ -66,11 +66,11 @@
             </template>
           </el-table-column>
         </el-table>
-        <el-empty v-if="!loading && !storages.length" description="还没有单位共享存储" />
+        <el-empty v-if="!loading && !storages.length" description="还没有团队共享存储" />
       </div>
     </template>
 
-    <el-dialog v-model="editDialog" title="编辑单位共享存储" width="480px" destroy-on-close>
+    <el-dialog v-model="editDialog" title="编辑团队共享存储" width="480px" destroy-on-close>
       <el-form v-if="editRow" :model="editForm" label-width="100px">
         <el-form-item label="名称">
           <div class="pvc-preview mono">{{ editRow.name }}</div>
@@ -81,8 +81,8 @@
         <el-form-item label="扩容至" required>
           <el-input-number v-model="editForm.size_gi" :min="Number(editRow.size_gi) + 1" :step="1" :precision="0" style="width: 100%" />
           <div class="small muted form-hint">
-            最大可扩容至 {{ gi(editMaxGi) }} GiB（单位可用 {{ gi(freeStorageGi) }} GiB）
-            <span v-if="editMaxGi <= Number(editRow.size_gi)" class="hint-warn">（单位存储额度已用尽，无法扩容）</span>
+            最大可扩容至 {{ gi(editMaxGi) }} GiB（团队可用 {{ gi(freeStorageGi) }} GiB）
+            <span v-if="editMaxGi <= Number(editRow.size_gi)" class="hint-warn">（团队存储额度已用尽，无法扩容）</span>
           </div>
         </el-form-item>
         <el-alert type="info" :closable="false" show-icon
@@ -94,7 +94,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="createDialog" title="新建单位共享存储" width="480px" destroy-on-close>
+    <el-dialog v-model="createDialog" title="新建团队共享存储" width="480px" destroy-on-close>
       <el-form :model="form" label-width="90px">
         <el-form-item label="名称" required>
           <el-input v-model="form.name" maxlength="32" placeholder="例如 dataset、shared-data"
@@ -104,7 +104,7 @@
         <el-form-item label="大小" required>
           <el-input-number v-model="form.size_gi" :min="1" :step="1" :precision="0" style="width: 100%" />
           <div class="small muted form-hint">
-            当前单位可用 {{ gi(freeStorageGi) }} GiB<span v-if="Number(form.size_gi) > freeStorageGi" class="hint-warn">（已超出可用额度）</span>
+            当前团队可用 {{ gi(freeStorageGi) }} GiB<span v-if="Number(form.size_gi) > freeStorageGi" class="hint-warn">（已超出可用额度）</span>
           </div>
         </el-form-item>
         <el-form-item label="PVC 名称">
@@ -217,14 +217,14 @@ async function create() {
     return
   }
   if (size > freeStorageGi.value) {
-    ElMessage.warning('容量超出单位可用存储额度，请调小容量或清理其他存储')
+    ElMessage.warning('容量超出团队可用存储额度，请调小容量或清理其他存储')
     return
   }
   creating.value = true
   try {
     await api.post('/unit-shared-storages', { name, size_gi: size })
     createDialog.value = false
-    ElMessage.success('单位共享存储已创建')
+    ElMessage.success('团队共享存储已创建')
     await load()
   } finally {
     creating.value = false
@@ -247,14 +247,14 @@ async function saveEdit() {
     return
   }
   if (size > editMaxGi.value) {
-    ElMessage.warning('扩容后超出单位可用存储额度，请调小容量或清理其他存储')
+    ElMessage.warning('扩容后超出团队可用存储额度，请调小容量或清理其他存储')
     return
   }
   saving.value = true
   try {
     await api.patch(`/unit-shared-storages/${row.id}`, { size_gi: size })
     editDialog.value = false
-    ElMessage.success('单位共享存储已扩容')
+    ElMessage.success('团队共享存储已扩容')
     await load()
   } finally {
     saving.value = false
@@ -264,11 +264,11 @@ async function saveEdit() {
 async function remove(row) {
   try {
     await ElMessageBox.confirm(
-      `确定删除单位共享存储「${row.name}」吗？其中的数据将不可恢复。若仍被环境挂载，需先解除挂载。`,
-      '删除单位共享存储', { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
+      `确定删除团队共享存储「${row.name}」吗？其中的数据将不可恢复。若仍被环境挂载，需先解除挂载。`,
+      '删除团队共享存储', { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
     )
     await api.delete(`/unit-shared-storages/${row.id}`)
-    ElMessage.success('单位共享存储已删除')
+    ElMessage.success('团队共享存储已删除')
     await load()
   } catch {}
 }
