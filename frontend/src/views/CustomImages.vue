@@ -3,11 +3,7 @@
     <div class="page-header">
       <div>
         <h2 class="page-title">自定义镜像</h2>
-        <p class="page-sub">
-          {{ auth.isAdmin
-            ? '管理全部自定义镜像，可从任意环境的已就绪快照制作镜像；镜像可被模板引用'
-            : '从自己的环境已就绪快照制作自定义镜像；制作后可绑定到自己的个人模板' }}
-        </p>
+        <p class="page-sub">从自己的环境已就绪快照制作自定义镜像；制作后可绑定到自己的模板</p>
       </div>
       <el-button v-if="canCreate" type="primary" @click="openCreate"><el-icon><Plus /></el-icon>&nbsp;从快照制作镜像</el-button>
     </div>

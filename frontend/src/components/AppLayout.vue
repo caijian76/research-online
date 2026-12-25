@@ -24,10 +24,10 @@
           <el-menu-item index="/personal-templates">
             <el-icon><Collection /></el-icon><span>我的模板</span>
           </el-menu-item>
-          <el-menu-item index="/images">
-            <el-icon><Box /></el-icon><span>自定义镜像</span>
-          </el-menu-item>
         </template>
+        <el-menu-item index="/images">
+          <el-icon><Box /></el-icon><span>自定义镜像</span>
+        </el-menu-item>
 
         <template v-if="auth.isAdmin">
           <div class="menu-group">平台管理</div>
@@ -45,9 +45,6 @@
           </el-menu-item>
           <el-menu-item index="/templates">
             <el-icon><Box /></el-icon><span>容器模板</span>
-          </el-menu-item>
-          <el-menu-item index="/images">
-            <el-icon><Collection /></el-icon><span>自定义镜像</span>
           </el-menu-item>
           <el-menu-item index="/settings">
             <el-icon><Setting /></el-icon><span>平台设置</span>

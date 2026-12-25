@@ -23,34 +23,41 @@
             :title="quotaBlocked" />
           <div class="tpl-section-title">基础信息</div>
           <div class="tpl-field tpl-single">
-            <div class="tpl-label">模板类别</div>
-            <el-select v-model="form.category_id" placeholder="选择类别" style="width: 100%" @change="onCategoryChange">
-              <el-option v-for="c in categories" :key="c.id" :label="c.name" :value="c.id" />
-            </el-select>
-          </div>
-          <div class="tpl-field tpl-single">
-            <div class="tpl-label">容器模板</div>
-            <el-select v-model="form.template_id" placeholder="选择模板" style="width: 100%" @change="onTemplateChange">
-              <el-option v-for="t in filteredTemplates" :key="t.id" :label="t.name" :value="t.id">
-                <span>{{ t.name }}</span>
-                <span style="float: right">
-                  <el-tag v-if="t.scope === 'personal'" size="small" type="warning" style="margin-left: 4px">个人</el-tag>
-                  <el-tag v-else size="small" type="info" style="margin-left: 4px">平台</el-tag>
-                  <el-tag v-if="t.rootpv" size="small" type="success" style="margin-left: 4px">持久化</el-tag>
-                  <el-tag v-if="t.ephemeral && allowEphemeral" size="small" type="info" style="margin-left: 4px">临时</el-tag>
-                </span>
-              </el-option>
-            </el-select>
-            <div v-if="selectedTemplate" class="tpl-hint">
-              <div class="template-desc">
-                <el-tooltip v-if="selectedTemplate.description" placement="top" effect="light" :show-after="200">
+            <div class="tpl-label">选择镜像</div>
+            <el-cascader
+              v-model="form.template_id"
+              :options="templateTree"
+              :props="{ expandTrigger: 'hover', emitPath: false }"
+              :show-all-levels="false"
+              placeholder="请选择容器模板"
+              style="width: 100%"
+              @change="onTemplateChange"
+            >
+              <template #default="{ data }">
+                <el-tooltip
+                  v-if="data.template"
+                  placement="right"
+                  effect="light"
+                  :show-after="200"
+                  :disabled="!data.template.description"
+                >
                   <template #content>
-                    <div style="max-width: 480px; max-height: 320px; overflow: auto; white-space: pre-line; line-height: 1.6; word-break: break-word;">{{ selectedTemplate.description }}</div>
+                    <div style="max-width: 480px; max-height: 320px; overflow: auto; white-space: pre-line; line-height: 1.6; word-break: break-word;">{{ data.template.description }}</div>
                   </template>
-                  <span>{{ selectedTemplate.description }}</span>
+                  <div class="tpl-cascader-option">
+                    <span>{{ data.template.name }}</span>
+                    <span class="tpl-cascader-tags">
+                      <el-tag v-if="data.template.scope === 'personal'" size="small" type="warning">个人</el-tag>
+                      <el-tag v-else size="small" type="info">平台</el-tag>
+                      <el-tag v-if="data.template.rootpv" size="small" type="success">持久化</el-tag>
+                      <el-tag v-if="data.template.ephemeral && allowEphemeral" size="small" type="info">临时</el-tag>
+                    </span>
+                  </div>
                 </el-tooltip>
-                <span v-else>暂无描述</span>
-              </div>
+                <span v-else>{{ data.label }}</span>
+              </template>
+            </el-cascader>
+            <div v-if="selectedTemplate" class="tpl-hint">
               <div class="mono" style="margin-top: 4px; word-break: break-all">镜像：{{ selectedTemplate.image_display || selectedTemplate.image }}</div>
             </div>
           </div>
@@ -220,7 +227,7 @@ let servicesTemplateId = null
 let offEvents = null
 
 const form = reactive({
-  category_id: null, template_id: null, name: '', cpu_cores: 2, mem_gib: 4, storage_gib: 10,
+  template_id: null, name: '', cpu_cores: 2, mem_gib: 4, storage_gib: 10,
   root_password: '', graphical: true, vnc_password: '',
   coder_enabled: false, coder_password: '', jupyter_enabled: false, jupyter_password: '',
   shm_enabled: false, shm_mi: 1024, rootpv: true, customServices: [],
@@ -274,8 +281,16 @@ watch(() => form.mem_gib, () => {
 const usableTemplates = computed(() => (
   allowEphemeral.value ? templates.value : templates.value.filter((t) => t.rootpv)
 ))
-const filteredTemplates = computed(() => (
-  form.category_id ? usableTemplates.value.filter((t) => t.category_id === form.category_id) : usableTemplates.value
+const templateTree = computed(() => (
+  categories.value
+    .map((c) => ({
+      value: c.id,
+      label: c.name,
+      children: usableTemplates.value
+        .filter((t) => t.category_id === c.id)
+        .map((t) => ({ value: t.id, label: t.name, template: t }))
+    }))
+    .filter((c) => c.children.length > 0)
 ))
 const selectedSharedStorage = computed(() => (
   sharedStorages.value.find((s) => s.id === form.shared_storage_id) || null
@@ -385,10 +400,7 @@ async function openCreate() {
   } catch {
     return
   }
-  const firstCategory = categories.value.find((c) => usableTemplates.value.some((t) => t.category_id === c.id))
-    || categories.value[0]
-  form.category_id = firstCategory?.id ?? null
-  form.template_id = usableTemplates.value.find((t) => t.category_id === form.category_id)?.id || null
+  form.template_id = null
   form.name = ''
   form.cpu_cores = 2
   form.mem_gib = 4
@@ -411,11 +423,6 @@ async function openCreate() {
   servicesTemplateId = null
   applyTemplateDefaults()
   createDialog.value = true
-}
-
-function onCategoryChange() {
-  form.template_id = filteredTemplates.value[0]?.id || null
-  applyTemplateDefaults()
 }
 
 function onTemplateChange() {
@@ -496,8 +503,8 @@ async function create() {
       return
     }
   }
-  if (!form.category_id || !form.template_id) {
-    ElMessage.warning('请选择模板类别和模板')
+  if (!form.template_id) {
+    ElMessage.warning('请选择容器模板')
     return
   }
   if (form.root_password && (form.root_password.length < 6 || form.root_password.length > 64)) {
@@ -620,6 +627,8 @@ onBeforeUnmount(() => { if (offEvents) offEvents() })
 </script>
 
 <style scoped>
+.tpl-cascader-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-width: 180px; }
+.tpl-cascader-tags { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .shared-storage-option { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
 .shared-storage-option-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .shared-storage-option .el-tag { flex-shrink: 0; }

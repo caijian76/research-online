@@ -28,12 +28,12 @@ func validImageTag(tag string) string {
 }
 
 func (s *Server) canAccessCustomImage(u *models.User, img *models.CustomImage) bool {
-	return u.IsPlatformAdmin || img.CreatedBy == u.ID
+	return img.CreatedBy == u.ID
 }
 
 func (s *Server) handleListCustomImages(w http.ResponseWriter, r *http.Request, u *models.User) {
 	status := strings.TrimSpace(r.URL.Query().Get("status"))
-	list, err := s.db.ListCustomImages(r.Context(), u.IsPlatformAdmin, u.ID, status)
+	list, err := s.db.ListCustomImages(r.Context(), false, u.ID, status)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -60,7 +60,7 @@ func (s *Server) handleGetCustomImage(w http.ResponseWriter, r *http.Request, u 
 }
 
 func (s *Server) handleListImageSourceSnapshots(w http.ResponseWriter, r *http.Request, u *models.User) {
-	list, err := s.db.ListSourceSnapshots(r.Context(), u.IsPlatformAdmin, u.ID)
+	list, err := s.db.ListSourceSnapshots(r.Context(), false, u.ID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -123,7 +123,7 @@ func (s *Server) handleCreateCustomImage(w http.ResponseWriter, r *http.Request,
 		}
 		return
 	}
-	if !u.IsPlatformAdmin && src.UserID != u.ID {
+	if src.UserID != u.ID {
 		writeError(w, http.StatusForbidden, "无权使用该快照制作镜像")
 		return
 	}
