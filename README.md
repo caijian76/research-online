@@ -214,7 +214,7 @@ http://<NodeIP>:30080
 
 ### CI：发布镜像
 
-`.github/workflows/release-image.yml` 在**打 tag 或发布 Release** 时构建 **linux/amd64 + linux/arm64** 多架构镜像并推送到 GHCR。普通 push（含 `main`）与 PR 一律不触发。
+`.github/workflows/release-image.yml` 在**打 tag 或发布 Release** 时构建 **linux/amd64** 镜像并推送到 GHCR。普通 push（含 `main`）与 PR 一律不触发。
 
 | 触发 | 产出标签 |
 |---|---|
@@ -223,7 +223,7 @@ http://<NodeIP>:30080
 | 手动触发（Actions → Run workflow） | 自定义标签；留空则只出 `sha-<7位>` |
 
 镜像地址：
-- 后端：`ghcr.io/caijian76/research-platform-backend`
+- 后端：`ghcr.io/caijian76/research-online`
 - 镜像构建器：`ghcr.io/caijian76/research-platform-image-builder`
 
 两个镜像使用相同的标签规则。`latest` 仅由 Release 事件产出，tag 推送与手动触发都不会覆盖它。在 GitHub 上新建 tag 并同时发布 Release 会触发两个事件，`concurrency` 会让后一个取消前一个，最终只成功构建一次。
