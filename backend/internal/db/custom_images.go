@@ -326,3 +326,9 @@ func (d *DB) UpdateCustomImageNamespaces(ctx context.Context, oldNS, newNS strin
 		WHERE source_env_namespace=$1 OR build_job_namespace=$1`, oldNS, newNS)
 	return err
 }
+
+func (d *DB) CountCustomImagesByCreator(ctx context.Context, userID int64) (int, error) {
+	var n int
+	err := d.pool.QueryRow(ctx, `SELECT count(*) FROM custom_images WHERE created_by=$1 AND status<>'purged'`, userID).Scan(&n)
+	return n, err
+}

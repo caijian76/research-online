@@ -48,7 +48,7 @@
           </div>
         </div>
         <div class="small muted capacity-formula">
-          当前 worker 节点 {{ workerCount }} 个；CPU 上限 = (worker 可分配 CPU 总量 - worker 数 × 4 核) × CPU 超分率，内存上限 = (worker 可分配内存总量 - worker 数 × 8 GiB) × 内存超分率。
+          当前 worker 节点 {{ workerCount }} 个；CPU 上限 = (worker 可分配 CPU 总量 - worker 数 × 2 核) × CPU 超分率，内存上限 = (worker 可分配内存总量 - worker 数 × 4 GiB) × 内存超分率。
         </div>
         <el-form-item label="存储总上限" required>
           <el-input-number v-model="form.storage_gib" :min="1" :step="10" :precision="0" />
@@ -111,8 +111,8 @@ const workerCount = computed(() => {
   if (overview.value.worker_count !== undefined) return Number(overview.value.worker_count) || 0
   return (overview.value.nodes || []).filter((n) => n.role === 'worker').length
 })
-const cpuBaseMilli = computed(() => Math.max(0, Number(overview.value.cluster_cpu_milli || 0) - workerCount.value * 4000))
-const memBaseMi = computed(() => Math.max(0, Number(overview.value.cluster_mem_mi || 0) - workerCount.value * 8192))
+const cpuBaseMilli = computed(() => Math.max(0, Number(overview.value.cluster_cpu_milli || 0) - workerCount.value * 2000))
+const memBaseMi = computed(() => Math.max(0, Number(overview.value.cluster_mem_mi || 0) - workerCount.value * 4096))
 const computedCpuMilli = computed(() => Math.round(cpuBaseMilli.value * (Number(form.cpu_overcommit_ratio) || 1)))
 const computedMemMi = computed(() => Math.round(memBaseMi.value * (Number(form.mem_overcommit_ratio) || 1)))
 const computedCpuCores = computed(() => computedCpuMilli.value / 1000)
@@ -187,7 +187,7 @@ onBeforeUnmount(() => offEvents())
 .capacity-field.capacity-slider { flex: 1.4; }
 .field-label { font-size: 14px; color: var(--el-text-color-regular); margin-bottom: 8px; font-weight: 500; }
 .field-control { display: flex; align-items: center; }
-.field-control :deep(.el-input-number) { width: 100%; }
+.field-control :deep(.el-input-number) { width: 180px; flex: 0 0 180px; }
 .slider-control { display: flex; align-items: center; gap: 12px; width: 100%; }
 .slider-control :deep(.el-slider) { flex: none; width: 150px; min-width: 0; }
 .capacity-formula { margin: 0 0 18px; line-height: 1.6; }

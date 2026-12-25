@@ -3,9 +3,18 @@
     <div class="page-header">
       <div>
         <h2 class="page-title">自定义镜像</h2>
-        <p class="page-sub">从自己的环境已就绪快照制作自定义镜像；制作后可绑定到自己的模板</p>
+        <p class="page-sub">
+          从自己的环境已就绪快照制作自定义镜像；制作后可绑定到自己的模板
+          <span v-if="!auth.isAdmin">（个人镜像 {{ images.length }}/2）</span>
+        </p>
       </div>
-      <el-button v-if="canCreate" type="primary" @click="openCreate"><el-icon><Plus /></el-icon>&nbsp;从快照制作镜像</el-button>
+      <el-tooltip :disabled="canCreate" content="每个用户最多创建 2 个自定义镜像，请先删除旧镜像" placement="bottom">
+        <span>
+          <el-button type="primary" :disabled="!canCreate" @click="openCreate">
+            <el-icon><Plus /></el-icon>&nbsp;从快照制作镜像
+          </el-button>
+        </span>
+      </el-tooltip>
     </div>
 
     <div class="panel">
@@ -156,7 +165,7 @@ import { useAuth } from '@/stores/auth'
 import { gi, fmtTime } from '@/utils'
 
 const auth = useAuth()
-const canCreate = computed(() => true)
+const canCreate = computed(() => auth.isAdmin || images.value.length < 2)
 const images = ref([])
 const excludedDirs = ['/tmp', '/run', '/dev', '/proc', '/sys', '/var/tmp', '/var/log', '/var/cache', '/root/.ssh', '/root/.cache', '/lost+found']
 const excludedFiles = ['/root/.bash_history', '/root/.zsh_history', '/etc/hostname', '/etc/hosts', '/etc/resolv.conf', '/etc/ssh/ssh_host_*']

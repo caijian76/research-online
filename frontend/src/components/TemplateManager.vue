@@ -114,10 +114,10 @@
         <div class="tpl-field tpl-single">
           <div class="tpl-label">镜像来源</div>
           <el-radio-group v-model="form.image_mode" style="margin-bottom: 8px">
-            <el-radio value="external">外部镜像地址</el-radio>
+            <el-radio v-if="!isPersonalMode" value="external">外部镜像地址</el-radio>
             <el-radio value="custom">自定义镜像</el-radio>
           </el-radio-group>
-          <el-input v-if="form.image_mode === 'external'" v-model="form.image" placeholder="镜像地址:tag" />
+          <el-input v-if="!isPersonalMode && form.image_mode === 'external'" v-model="form.image" placeholder="镜像地址:tag" />
           <template v-else>
             <el-select v-model="form.custom_image_id" placeholder="选择已发布的自定义镜像" filterable style="width: 100%">
               <el-option v-for="img in readyCustomImages" :key="img.id" :label="`${img.name} (${img.tag})`" :value="img.id">
@@ -373,7 +373,7 @@ function openCreate() {
   editing.value = null
   Object.assign(form, {
     category_id: categories.value[0]?.id ?? null,
-    name: '', description: '', image: '', image_mode: 'external', custom_image_id: null,
+    name: '', description: '', image: '', image_mode: isPersonalMode.value ? 'custom' : 'external', custom_image_id: null,
     cpu_cores: 2, mem_gib: 4, storage_gib: 10, ssh_port: 22, vnc_port: 6901, coder_port: 6063, jupyter_port: 8888,
     graphical: false, coder_enabled: false, jupyter_enabled: false, enabled: true,
     customServices: []
@@ -388,7 +388,7 @@ function openEdit(row) {
     name: row.name,
     description: row.description,
     image: row.image,
-    image_mode: row.custom_image_id ? 'custom' : 'external',
+    image_mode: row.custom_image_id ? 'custom' : (isPersonalMode.value ? 'custom' : 'external'),
     custom_image_id: row.custom_image_id || null,
     cpu_cores: Number(row.cpu_milli) / 1000,
     mem_gib: Number(row.mem_mi) / 1024,
@@ -464,12 +464,13 @@ async function save() {
     seenPorts.add(port)
     services.push({ name, port, description: (s.description || '').trim() })
   }
+  const useCustomImage = isPersonalMode.value || form.image_mode === 'custom'
   const payload = {
     category_id: form.category_id,
     name: form.name,
     description: form.description,
-    image: form.image_mode === 'external' ? form.image : '',
-    custom_image_id: form.image_mode === 'custom' ? form.custom_image_id : null,
+    image: useCustomImage ? '' : form.image,
+    custom_image_id: useCustomImage ? form.custom_image_id : null,
     rootpv: true,
     ephemeral: true,
     cpu_milli: Math.round(Number(form.cpu_cores) * 1000),
@@ -485,8 +486,12 @@ async function save() {
     enabled: form.enabled,
     services
   }
-  if (!payload.name || (form.image_mode === 'external' && !payload.image) || (form.image_mode === 'custom' && !payload.custom_image_id)) {
-    ElMessage.warning(form.image_mode === 'custom' ? '请填写模板名称并选择自定义镜像' : '请填写模板名称和镜像')
+  if (isPersonalMode.value && !payload.custom_image_id) {
+    ElMessage.warning('个人模板只能选择自己的自定义镜像，请先制作并发布自定义镜像')
+    return
+  }
+  if (!payload.name || (useCustomImage ? !payload.custom_image_id : !payload.image)) {
+    ElMessage.warning(useCustomImage ? '请填写模板名称并选择自定义镜像' : '请填写模板名称和镜像')
     return
   }
   saving.value = true

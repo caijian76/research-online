@@ -80,6 +80,17 @@ func (s *Server) handleCreateCustomImage(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusServiceUnavailable, "自定义镜像仓库未配置")
 		return
 	}
+	if !u.IsPlatformAdmin {
+		count, err := s.db.CountCustomImagesByCreator(r.Context(), u.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if count >= 2 {
+			writeError(w, http.StatusBadRequest, "每个用户最多创建 2 个自定义镜像，请先删除旧镜像后再制作")
+			return
+		}
+	}
 	var req struct {
 		SnapshotID         int64  `json:"snapshot_id"`
 		Name               string `json:"name"`

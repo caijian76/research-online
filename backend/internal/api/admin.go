@@ -265,6 +265,10 @@ func (s *Server) handleCreatePersonalTemplate(w http.ResponseWriter, r *http.Req
 	req.CreatedBy = u.ID
 	req.CreatedByName = u.Username
 	owner := u.ID
+	if !u.IsPlatformAdmin && (req.CustomImageID == nil || *req.CustomImageID <= 0) {
+		writeError(w, http.StatusBadRequest, "个人模板必须选择自己的自定义镜像")
+		return
+	}
 	if msg := s.applyTemplateCustomImage(r, &req, &owner); msg != "" {
 		writeError(w, http.StatusBadRequest, msg)
 		return
@@ -316,6 +320,10 @@ func (s *Server) handleUpdatePersonalTemplate(w http.ResponseWriter, r *http.Req
 	req.CreatedBy = existing.CreatedBy
 	req.CreatedByName = existing.CreatedByName
 	owner := existing.CreatedBy
+	if !u.IsPlatformAdmin && (req.CustomImageID == nil || *req.CustomImageID <= 0) {
+		writeError(w, http.StatusBadRequest, "个人模板必须选择自己的自定义镜像")
+		return
+	}
 	if msg := s.applyTemplateCustomImage(r, &req, &owner); msg != "" {
 		writeError(w, http.StatusBadRequest, msg)
 		return

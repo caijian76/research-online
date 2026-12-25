@@ -327,8 +327,8 @@ func (c *Client) NodeCapacity(ctx context.Context) ([]models.NodeInfo, int64, in
 }
 
 const (
-	PlatformReserveCPUMilliPerWorker = int64(4000)
-	PlatformReserveMemMiPerWorker    = int64(8192)
+	PlatformReserveCPUMilliPerWorker = int64(2000)
+	PlatformReserveMemMiPerWorker    = int64(4096)
 )
 
 // CalculatePlatformLimits 按 worker 节点可分配资源、每节点预留和超分率计算平台 CPU/内存上限。
