@@ -226,10 +226,18 @@ func (s *Server) platformLimitsOrInit(r *http.Request) (models.PlatformLimits, e
 		return limits, err
 	}
 	if limits.CPUMilli <= 0 && limits.MemMi <= 0 {
-		_, cpu, mem, err := s.kube.NodeCapacity(r.Context())
+		nodes, _, _, err := s.kube.NodeCapacity(r.Context())
 		if err != nil {
 			return limits, err
 		}
+		cpuRatio, memRatio := limits.CPUOvercommitRatio, limits.MemOvercommitRatio
+		if cpuRatio < 1 {
+			cpuRatio = 1
+		}
+		if memRatio < 1 {
+			memRatio = 1
+		}
+		cpu, mem, _ := kube.CalculatePlatformLimits(nodes, cpuRatio, memRatio)
 		return s.db.InitPlatformLimitsIfEmpty(r.Context(), cpu, mem, s.cfg.PlatformStorageGi)
 	}
 	return limits, nil

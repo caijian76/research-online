@@ -253,6 +253,11 @@ type PlatformLimits struct {
 	StorageGi          int64 `json:"storage_gi"`
 	EphemeralStorageMi int64 `json:"ephemeral_storage_mi"`
 	AllowEphemeral     bool  `json:"allow_ephemeral"`
+	MaxEnvCPUMilli     int64   `json:"max_env_cpu_milli"`
+	MaxEnvMemMi        int64   `json:"max_env_mem_mi"`
+	MaxEnvStorageGi    int64   `json:"max_env_storage_gi"`
+	CPUOvercommitRatio float64 `json:"cpu_overcommit_ratio"`
+	MemOvercommitRatio float64 `json:"mem_overcommit_ratio"`
 }
 
 type NodeInfo struct {
@@ -270,6 +275,7 @@ type Overview struct {
 	PlatformLimits     PlatformLimits `json:"platform_limits"`
 	Allocated          PlatformLimits `json:"allocated"`
 	UserCount          int            `json:"user_count"`
+	WorkerCount        int            `json:"worker_count"`
 	EnvCount           int            `json:"env_count"`
 	RunningEnvCount    int            `json:"running_env_count"`
 	StorageClass       string         `json:"storage_class"`

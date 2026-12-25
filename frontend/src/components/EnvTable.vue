@@ -248,6 +248,7 @@ const portsEnv = ref(null)
 const snapshotDialog = ref(false)
 const snapshotEnv = ref(null)
 const envStorages = ref([])
+const maxEnvLimits = ref({ cpu: 8000, mem: 16384, storage: 100 })
 
 const form = reactive({
   name: '', cpu_cores: 2, mem_gib: 4, storage_gib: 10,
@@ -342,6 +343,16 @@ async function openEdit(row) {
   } catch {
     envStorages.value = []
   }
+  try {
+    const ps = await api.get('/platform-settings')
+    maxEnvLimits.value = {
+      cpu: Number(ps.max_env_cpu_milli) || 8000,
+      mem: Number(ps.max_env_mem_mi) || 16384,
+      storage: Number(ps.max_env_storage_gi) || 100
+    }
+  } catch {
+    maxEnvLimits.value = { cpu: 8000, mem: 16384, storage: 100 }
+  }
   editingRow.value = row
   Object.assign(form, {
     name: row.name,
@@ -428,6 +439,18 @@ async function saveEdit() {
   }
   if (storage < oldStorage) {
     ElMessage.warning(`存储只能增加，不能少于当前的 ${gi(oldStorage)} GiB`)
+    return
+  }
+  if (cpu > maxEnvLimits.value.cpu) {
+    ElMessage.warning(`单环境 CPU 不能超过平台单环境上限 ${cpuCores(maxEnvLimits.value.cpu)} 核`)
+    return
+  }
+  if (mem > maxEnvLimits.value.mem) {
+    ElMessage.warning(`单环境内存不能超过平台单环境上限 ${memGiB(maxEnvLimits.value.mem)} GiB`)
+    return
+  }
+  if (row.rootpv && storage > maxEnvLimits.value.storage) {
+    ElMessage.warning(`单环境存储不能超过平台单环境上限 ${gi(maxEnvLimits.value.storage)} GiB`)
     return
   }
   const q = ownerQuota.value

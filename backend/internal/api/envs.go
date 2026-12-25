@@ -1137,6 +1137,21 @@ func (s *Server) handleStartEnvironment(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusInternalServerError, "读取临时存储上限失败: "+err.Error())
 		return
 	}
+	limits, err := s.db.GetPlatformLimits(r.Context())
+	if err != nil {
+		if reserved {
+			_ = s.db.RollbackEnvironmentStart(r.Context(), env.ID, token)
+		}
+		writeError(w, http.StatusInternalServerError, "读取平台超分率失败: "+err.Error())
+		return
+	}
+	cpuOvercommitRatio, memOvercommitRatio := limits.CPUOvercommitRatio, limits.MemOvercommitRatio
+	if cpuOvercommitRatio < 1 {
+		cpuOvercommitRatio = 1
+	}
+	if memOvercommitRatio < 1 {
+		memOvercommitRatio = 1
+	}
 	sshPass, _ := s.auth.Decrypt(env.SSHPasswordEnc)
 	vncPass := ""
 	if env.Graphical {
@@ -1145,7 +1160,7 @@ func (s *Server) handleStartEnvironment(w http.ResponseWriter, r *http.Request, 
 	}
 	coderPass, _ := s.auth.Decrypt(env.CoderPasswordEnc)
 	jupyterPass, _ := s.auth.Decrypt(env.JupyterPasswordEnc)
-	if err := s.kube.EnsureServicesAndPod(r.Context(), env, sshPass, vncPass, coderPass, jupyterPass); err != nil {
+	if err := s.kube.EnsureServicesAndPod(r.Context(), env, sshPass, vncPass, coderPass, jupyterPass, cpuOvercommitRatio, memOvercommitRatio); err != nil {
 		if reserved {
 			if rbErr := s.db.RollbackEnvironmentStart(r.Context(), env.ID, token); rbErr != nil {
 				log.Printf("rollback start reservation %d: %v", env.ID, rbErr)

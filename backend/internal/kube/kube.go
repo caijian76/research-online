@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -325,6 +326,55 @@ func (c *Client) NodeCapacity(ctx context.Context) ([]models.NodeInfo, int64, in
 	return out, totalCPU, totalMem, nil
 }
 
+const (
+	PlatformReserveCPUMilliPerWorker = int64(4000)
+	PlatformReserveMemMiPerWorker    = int64(8192)
+)
+
+// CalculatePlatformLimits 按 worker 节点可分配资源、每节点预留和超分率计算平台 CPU/内存上限。
+func CalculatePlatformLimits(nodes []models.NodeInfo, cpuRatio, memRatio float64) (cpuMilli, memMi int64, workerCount int) {
+	if cpuRatio < 1 {
+		cpuRatio = 1
+	}
+	if memRatio < 1 {
+		memRatio = 1
+	}
+	var totalCPU, totalMem int64
+	for _, n := range nodes {
+		if n.Role != "worker" {
+			continue
+		}
+		workerCount++
+		totalCPU += n.CPUMilli
+		totalMem += n.MemMi
+	}
+	baseCPU := totalCPU - int64(workerCount)*PlatformReserveCPUMilliPerWorker
+	if baseCPU < 0 {
+		baseCPU = 0
+	}
+	baseMem := totalMem - int64(workerCount)*PlatformReserveMemMiPerWorker
+	if baseMem < 0 {
+		baseMem = 0
+	}
+	return int64(math.Round(float64(baseCPU) * cpuRatio)),
+		int64(math.Round(float64(baseMem) * memRatio)),
+		workerCount
+}
+
+func overcommittedRequest(limit int64, ratio float64) int64 {
+	if ratio <= 1 || limit <= 0 {
+		return limit
+	}
+	req := int64(math.Ceil(float64(limit) / ratio))
+	if req < 1 {
+		req = 1
+	}
+	if req > limit {
+		req = limit
+	}
+	return req
+}
+
 // EnsureWorkspaceNamespace 创建统一工作区命名空间并同步平台配额。
 func (c *Client) EnsureWorkspaceNamespace(ctx context.Context, namespace string, cpuMilli, memMi, storageGi int64) error {
 	if namespace == "" {
@@ -525,7 +575,7 @@ func imagePullPolicyFor(image string) corev1.PullPolicy {
 	return corev1.PullIfNotPresent
 }
 
-func (c *Client) buildPod(e *models.Environment, sshPassword, vncPassword, coderPassword, jupyterPassword string) *corev1.Pod {
+func (c *Client) buildPod(e *models.Environment, sshPassword, vncPassword, coderPassword, jupyterPassword string, cpuOvercommitRatio, memOvercommitRatio float64) *corev1.Pod {
 	if vncPassword == "" {
 		vncPassword = "changeme"
 	}
@@ -577,10 +627,12 @@ func (c *Client) buildPod(e *models.Environment, sshPassword, vncPassword, coder
 		})
 		mounts = append(mounts, corev1.VolumeMount{Name: "dev-shm", MountPath: "/dev/shm"})
 	}
-	cpu := *resource.NewMilliQuantity(e.CPUMilli, resource.DecimalSI)
-	mem := *resource.NewQuantity(e.MemMi*1024*1024, resource.BinarySI)
-	requests := corev1.ResourceList{corev1.ResourceCPU: cpu, corev1.ResourceMemory: mem}
-	limits := corev1.ResourceList{corev1.ResourceCPU: cpu, corev1.ResourceMemory: mem}
+	cpuLimit := *resource.NewMilliQuantity(e.CPUMilli, resource.DecimalSI)
+	memLimit := *resource.NewQuantity(e.MemMi*1024*1024, resource.BinarySI)
+	cpuRequest := *resource.NewMilliQuantity(overcommittedRequest(e.CPUMilli, cpuOvercommitRatio), resource.DecimalSI)
+	memRequest := *resource.NewQuantity(overcommittedRequest(e.MemMi, memOvercommitRatio)*1024*1024, resource.BinarySI)
+	requests := corev1.ResourceList{corev1.ResourceCPU: cpuRequest, corev1.ResourceMemory: memRequest}
+	limits := corev1.ResourceList{corev1.ResourceCPU: cpuLimit, corev1.ResourceMemory: memLimit}
 	if !e.RootPV && e.EphemeralStorageMi > 0 {
 		ephemeral := *resource.NewQuantity(e.EphemeralStorageMi*1024*1024, resource.BinarySI)
 		requests[corev1.ResourceEphemeralStorage] = ephemeral
@@ -925,7 +977,7 @@ func (c *Client) removeStalePod(ctx context.Context, e *models.Environment) erro
 }
 
 // EnsureServicesAndPod brings a stopped environment back to running.
-func (c *Client) EnsureServicesAndPod(ctx context.Context, e *models.Environment, sshPassword, vncPassword, coderPassword, jupyterPassword string) error {
+func (c *Client) EnsureServicesAndPod(ctx context.Context, e *models.Environment, sshPassword, vncPassword, coderPassword, jupyterPassword string, cpuOvercommitRatio, memOvercommitRatio float64) error {
 	if err := c.ensureHeadlessService(ctx, e); err != nil {
 		return err
 	}
@@ -974,7 +1026,7 @@ func (c *Client) EnsureServicesAndPod(ctx context.Context, e *models.Environment
 	if err := c.removeStalePod(ctx, e); err != nil {
 		return err
 	}
-	pod := c.buildPod(e, sshPassword, vncPassword, coderPassword, jupyterPassword)
+	pod := c.buildPod(e, sshPassword, vncPassword, coderPassword, jupyterPassword, cpuOvercommitRatio, memOvercommitRatio)
 	_, err = c.cs.CoreV1().Pods(e.Namespace).Create(ctx, pod, metav1.CreateOptions{})
 	if apierrors.IsAlreadyExists(err) {
 		return nil

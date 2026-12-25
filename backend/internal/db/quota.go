@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -40,8 +41,8 @@ type quotaQueryer interface {
 // lockPlatformLimitsTx 锁定平台配额行，串行化所有配额变更事务。
 func lockPlatformLimitsTx(ctx context.Context, tx pgx.Tx) (models.PlatformLimits, error) {
 	var l models.PlatformLimits
-	err := tx.QueryRow(ctx, `SELECT cpu_milli,mem_mi,storage_gi,ephemeral_storage_mi,allow_ephemeral FROM settings WHERE id=1 FOR UPDATE`).
-		Scan(&l.CPUMilli, &l.MemMi, &l.StorageGi, &l.EphemeralStorageMi, &l.AllowEphemeral)
+	err := tx.QueryRow(ctx, `SELECT cpu_milli,mem_mi,storage_gi,ephemeral_storage_mi,allow_ephemeral,max_env_cpu_milli,max_env_mem_mi,max_env_storage_gi,cpu_overcommit_ratio,mem_overcommit_ratio FROM settings WHERE id=1 FOR UPDATE`).
+		Scan(&l.CPUMilli, &l.MemMi, &l.StorageGi, &l.EphemeralStorageMi, &l.AllowEphemeral, &l.MaxEnvCPUMilli, &l.MaxEnvMemMi, &l.MaxEnvStorageGi, &l.CPUOvercommitRatio, &l.MemOvercommitRatio)
 	return l, err
 }
 
@@ -91,6 +92,17 @@ func (d *DB) ReserveUpdatePlatformLimits(ctx context.Context, req models.Platfor
 	if req.CPUMilli <= 0 || req.MemMi <= 0 || req.StorageGi <= 0 {
 		return req, quotaErr("平台资源上限必须大于 0")
 	}
+	if req.MaxEnvCPUMilli <= 0 || req.MaxEnvMemMi <= 0 || req.MaxEnvStorageGi <= 0 {
+		return req, quotaErr("单环境 CPU / 内存 / 存储上限必须大于 0")
+	}
+	if math.IsNaN(req.CPUOvercommitRatio) || math.IsInf(req.CPUOvercommitRatio, 0) || req.CPUOvercommitRatio < 1 || req.CPUOvercommitRatio > 5 {
+		return req, quotaErr("CPU 超分率必须在 1 到 5 之间")
+	}
+	if math.IsNaN(req.MemOvercommitRatio) || math.IsInf(req.MemOvercommitRatio, 0) || req.MemOvercommitRatio < 1 || req.MemOvercommitRatio > 5 {
+		return req, quotaErr("内存超分率必须在 1 到 5 之间")
+	}
+	req.CPUOvercommitRatio = math.Round(req.CPUOvercommitRatio*10) / 10
+	req.MemOvercommitRatio = math.Round(req.MemOvercommitRatio*10) / 10
 	if req.EphemeralStorageMi <= 0 {
 		if req.AllowEphemeral {
 			return req, quotaErr("单个临时存储上限必须大于 0")
@@ -107,8 +119,8 @@ func (d *DB) ReserveUpdatePlatformLimits(ctx context.Context, req models.Platfor
 	if cpu > req.CPUMilli || mem > req.MemMi || storage > req.StorageGi {
 		return req, quotaErr("平台上限不能小于已分配给用户与公共共享存储的资源总量")
 	}
-	if _, err := tx.Exec(ctx, `UPDATE settings SET cpu_milli=$1,mem_mi=$2,storage_gi=$3,ephemeral_storage_mi=$4,allow_ephemeral=$5 WHERE id=1`,
-		req.CPUMilli, req.MemMi, req.StorageGi, req.EphemeralStorageMi, req.AllowEphemeral); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE settings SET cpu_milli=$1,mem_mi=$2,storage_gi=$3,ephemeral_storage_mi=$4,allow_ephemeral=$5,max_env_cpu_milli=$6,max_env_mem_mi=$7,max_env_storage_gi=$8,cpu_overcommit_ratio=$9,mem_overcommit_ratio=$10 WHERE id=1`,
+		req.CPUMilli, req.MemMi, req.StorageGi, req.EphemeralStorageMi, req.AllowEphemeral, req.MaxEnvCPUMilli, req.MaxEnvMemMi, req.MaxEnvStorageGi, req.CPUOvercommitRatio, req.MemOvercommitRatio); err != nil {
 		return req, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -258,8 +270,18 @@ func (d *DB) ReserveEnvironment(ctx context.Context, e *models.Environment) (*mo
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	if err := lockQuotaTx(ctx, tx); err != nil {
+	limits, err := lockPlatformLimitsTx(ctx, tx)
+	if err != nil {
 		return nil, err
+	}
+	if e.CPUMilli > limits.MaxEnvCPUMilli {
+		return nil, quotaErr(fmt.Sprintf("单环境 CPU 不能超过平台单环境上限 %g 核", float64(limits.MaxEnvCPUMilli)/1000))
+	}
+	if e.MemMi > limits.MaxEnvMemMi {
+		return nil, quotaErr(fmt.Sprintf("单环境内存不能超过平台单环境上限 %g GiB", float64(limits.MaxEnvMemMi)/1024))
+	}
+	if e.RootPV && e.StorageGi > limits.MaxEnvStorageGi {
+		return nil, quotaErr(fmt.Sprintf("单环境存储不能超过平台单环境上限 %d GiB", limits.MaxEnvStorageGi))
 	}
 	limitCPU, limitMem, limitStorage, err := userLimitsQ(ctx, tx, e.UserID)
 	if err != nil {
@@ -453,8 +475,15 @@ func (d *DB) UpdateEnvironmentConfigReserved(ctx context.Context, id int64, name
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if err := lockQuotaTx(ctx, tx); err != nil {
+	limits, err := lockPlatformLimitsTx(ctx, tx)
+	if err != nil {
 		return err
+	}
+	if cpu > limits.MaxEnvCPUMilli {
+		return quotaErr(fmt.Sprintf("单环境 CPU 不能超过平台单环境上限 %g 核", float64(limits.MaxEnvCPUMilli)/1000))
+	}
+	if mem > limits.MaxEnvMemMi {
+		return quotaErr(fmt.Sprintf("单环境内存不能超过平台单环境上限 %g GiB", float64(limits.MaxEnvMemMi)/1024))
 	}
 	old, err := scanEnv(tx.QueryRow(ctx, `SELECT `+envCols+` FROM environments WHERE id=$1 FOR UPDATE`, id))
 	if err != nil {
@@ -462,6 +491,9 @@ func (d *DB) UpdateEnvironmentConfigReserved(ctx context.Context, id int64, name
 	}
 	if old.DesiredState != "stopped" {
 		return quotaErr("只能在环境停止后编辑")
+	}
+	if old.RootPV && storage > limits.MaxEnvStorageGi {
+		return quotaErr(fmt.Sprintf("单环境存储不能超过平台单环境上限 %d GiB", limits.MaxEnvStorageGi))
 	}
 	limitCPU, limitMem, limitStorage, err := userLimitsQ(ctx, tx, old.UserID)
 	if err != nil {

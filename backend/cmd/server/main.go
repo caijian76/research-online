@@ -92,7 +92,15 @@ func main() {
 		log.Printf("load platform limits: %v", err)
 	} else {
 		if limits.CPUMilli <= 0 && limits.MemMi <= 0 {
-			if _, cpu, mem, capErr := kc.NodeCapacity(reconcileCtx); capErr == nil {
+			if nodes, _, _, capErr := kc.NodeCapacity(reconcileCtx); capErr == nil {
+				cpuRatio, memRatio := limits.CPUOvercommitRatio, limits.MemOvercommitRatio
+				if cpuRatio < 1 {
+					cpuRatio = 1
+				}
+				if memRatio < 1 {
+					memRatio = 1
+				}
+				cpu, mem, _ := kube.CalculatePlatformLimits(nodes, cpuRatio, memRatio)
 				limits, _ = database.InitPlatformLimitsIfEmpty(reconcileCtx, cpu, mem, cfg.PlatformStorageGi)
 			}
 		}

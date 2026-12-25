@@ -158,7 +158,15 @@ func migrateWorkspace(ctx context.Context, database *db.DB, kc *kube.Client, am 
 		return fmt.Errorf("读取平台配额失败: %w", err)
 	}
 	if limits.CPUMilli <= 0 && limits.MemMi <= 0 {
-		if _, cpu, mem, capErr := kc.NodeCapacity(ctx); capErr == nil {
+		if nodes, _, _, capErr := kc.NodeCapacity(ctx); capErr == nil {
+			cpuRatio, memRatio := limits.CPUOvercommitRatio, limits.MemOvercommitRatio
+			if cpuRatio < 1 {
+				cpuRatio = 1
+			}
+			if memRatio < 1 {
+				memRatio = 1
+			}
+			cpu, mem, _ := kube.CalculatePlatformLimits(nodes, cpuRatio, memRatio)
 			limits, _ = database.InitPlatformLimitsIfEmpty(ctx, cpu, mem, cfg.PlatformStorageGi)
 		}
 	}
@@ -302,7 +310,14 @@ func migrateWorkspace(ctx context.Context, database *db.DB, kc *kube.Client, am 
 			vncPw, _ := am.Decrypt(e.VNCPasswordEnc)
 			coderPw, _ := am.Decrypt(e.CoderPasswordEnc)
 			jupyterPw, _ := am.Decrypt(e.JupyterPasswordEnc)
-			if err := kc.EnsureServicesAndPod(ctx, e, sshPw, vncPw, coderPw, jupyterPw); err != nil {
+			cpuRatio, memRatio := limits.CPUOvercommitRatio, limits.MemOvercommitRatio
+			if cpuRatio < 1 {
+				cpuRatio = 1
+			}
+			if memRatio < 1 {
+				memRatio = 1
+			}
+			if err := kc.EnsureServicesAndPod(ctx, e, sshPw, vncPw, coderPw, jupyterPw, cpuRatio, memRatio); err != nil {
 				return fmt.Errorf("重建环境 %s 的 Pod 失败: %w", e.Name, err)
 			}
 			_ = database.UpdateEnvNodePorts(ctx, e.ID, e.NodePortSSH, e.NodePortVNC, e.NodePortCoder, e.NodePortJupyter)

@@ -254,7 +254,12 @@ CREATE TABLE IF NOT EXISTS settings (
 	mem_mi BIGINT NOT NULL DEFAULT 0,
 	storage_gi BIGINT NOT NULL DEFAULT 0,
 	ephemeral_storage_mi BIGINT NOT NULL DEFAULT 500,
-	allow_ephemeral BOOLEAN NOT NULL DEFAULT TRUE
+	allow_ephemeral BOOLEAN NOT NULL DEFAULT TRUE,
+	max_env_cpu_milli BIGINT NOT NULL DEFAULT 8000,
+	max_env_mem_mi BIGINT NOT NULL DEFAULT 16384,
+	max_env_storage_gi BIGINT NOT NULL DEFAULT 100,
+	cpu_overcommit_ratio DOUBLE PRECISION NOT NULL DEFAULT 1.0,
+	mem_overcommit_ratio DOUBLE PRECISION NOT NULL DEFAULT 1.0
 );
 INSERT INTO settings (id) VALUES (1) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS audit_logs (
@@ -307,6 +312,12 @@ func (d *DB) Migrate(ctx context.Context) error {
 		`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='templates_category_id_fkey') THEN ALTER TABLE templates ADD CONSTRAINT templates_category_id_fkey FOREIGN KEY (category_id) REFERENCES template_categories(id) ON DELETE RESTRICT; END IF; END $$`,
 		`ALTER TABLE settings ADD COLUMN IF NOT EXISTS ephemeral_storage_mi BIGINT NOT NULL DEFAULT 500`,
 		`ALTER TABLE settings ADD COLUMN IF NOT EXISTS allow_ephemeral BOOLEAN NOT NULL DEFAULT TRUE`,
+		`ALTER TABLE settings ADD COLUMN IF NOT EXISTS max_env_cpu_milli BIGINT NOT NULL DEFAULT 8000`,
+		`ALTER TABLE settings ADD COLUMN IF NOT EXISTS max_env_mem_mi BIGINT NOT NULL DEFAULT 16384`,
+		`ALTER TABLE settings ADD COLUMN IF NOT EXISTS max_env_storage_gi BIGINT NOT NULL DEFAULT 100`,
+		`ALTER TABLE settings ADD COLUMN IF NOT EXISTS cpu_overcommit_ratio DOUBLE PRECISION NOT NULL DEFAULT 1.0`,
+		`ALTER TABLE settings ADD COLUMN IF NOT EXISTS mem_overcommit_ratio DOUBLE PRECISION NOT NULL DEFAULT 1.0`,
+		`DO $$ BEGIN IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='settings' AND column_name='overcommit_ratio') THEN UPDATE settings SET cpu_overcommit_ratio=overcommit_ratio, mem_overcommit_ratio=overcommit_ratio WHERE id=1; ALTER TABLE settings DROP COLUMN overcommit_ratio; END IF; END $$`,
 		`ALTER TABLE environments ADD COLUMN IF NOT EXISTS image_pinned TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE environments ADD COLUMN IF NOT EXISTS operation TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE environments ADD COLUMN IF NOT EXISTS operation_token TEXT NOT NULL DEFAULT ''`,
@@ -1448,12 +1459,13 @@ func (d *DB) CountEnvironments(ctx context.Context) (int, int, error) {
 
 func (d *DB) GetPlatformLimits(ctx context.Context) (models.PlatformLimits, error) {
 	var l models.PlatformLimits
-	err := d.pool.QueryRow(ctx, `SELECT cpu_milli,mem_mi,storage_gi,ephemeral_storage_mi,allow_ephemeral FROM settings WHERE id=1`).Scan(&l.CPUMilli, &l.MemMi, &l.StorageGi, &l.EphemeralStorageMi, &l.AllowEphemeral)
+	err := d.pool.QueryRow(ctx, `SELECT cpu_milli,mem_mi,storage_gi,ephemeral_storage_mi,allow_ephemeral,max_env_cpu_milli,max_env_mem_mi,max_env_storage_gi,cpu_overcommit_ratio,mem_overcommit_ratio FROM settings WHERE id=1`).Scan(&l.CPUMilli, &l.MemMi, &l.StorageGi, &l.EphemeralStorageMi, &l.AllowEphemeral, &l.MaxEnvCPUMilli, &l.MaxEnvMemMi, &l.MaxEnvStorageGi, &l.CPUOvercommitRatio, &l.MemOvercommitRatio)
 	return l, err
 }
 
 func (d *DB) SetPlatformLimits(ctx context.Context, l models.PlatformLimits) error {
-	_, err := d.pool.Exec(ctx, `UPDATE settings SET cpu_milli=$1,mem_mi=$2,storage_gi=$3,ephemeral_storage_mi=$4,allow_ephemeral=$5 WHERE id=1`, l.CPUMilli, l.MemMi, l.StorageGi, l.EphemeralStorageMi, l.AllowEphemeral)
+	_, err := d.pool.Exec(ctx, `UPDATE settings SET cpu_milli=$1,mem_mi=$2,storage_gi=$3,ephemeral_storage_mi=$4,allow_ephemeral=$5,max_env_cpu_milli=$6,max_env_mem_mi=$7,max_env_storage_gi=$8,cpu_overcommit_ratio=$9,mem_overcommit_ratio=$10 WHERE id=1`,
+		l.CPUMilli, l.MemMi, l.StorageGi, l.EphemeralStorageMi, l.AllowEphemeral, l.MaxEnvCPUMilli, l.MaxEnvMemMi, l.MaxEnvStorageGi, l.CPUOvercommitRatio, l.MemOvercommitRatio)
 	return err
 }
 

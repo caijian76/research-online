@@ -2,9 +2,11 @@ package api
 
 import (
 	"errors"
+	"math"
 	"net/http"
 
 	"research-platform/backend/internal/db"
+	"research-platform/backend/internal/kube"
 	"research-platform/backend/internal/models"
 )
 
@@ -19,8 +21,22 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request, u *model
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	workerCount := 0
+	for _, n := range nodes {
+		if n.Role == "worker" {
+			workerCount++
+		}
+	}
 	if limits.CPUMilli <= 0 && limits.MemMi <= 0 {
-		limits, err = s.db.InitPlatformLimitsIfEmpty(r.Context(), clusterCPU, clusterMem, s.cfg.PlatformStorageGi)
+		cpuRatio, memRatio := limits.CPUOvercommitRatio, limits.MemOvercommitRatio
+		if cpuRatio < 1 {
+			cpuRatio = 1
+		}
+		if memRatio < 1 {
+			memRatio = 1
+		}
+		cpu, mem, _ := kube.CalculatePlatformLimits(nodes, cpuRatio, memRatio)
+		limits, err = s.db.InitPlatformLimitsIfEmpty(r.Context(), cpu, mem, s.cfg.PlatformStorageGi)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -40,6 +56,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request, u *model
 		PlatformLimits:     limits,
 		Allocated:          allocated,
 		UserCount:          userCount,
+		WorkerCount:        workerCount,
 		EnvCount:           envCount,
 		RunningEnvCount:    runningCount,
 		StorageClass:       s.cfg.StorageClass,
@@ -66,6 +83,9 @@ func (s *Server) handlePlatformSettings(w http.ResponseWriter, r *http.Request, 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ephemeral_storage_mi": limits.EphemeralStorageMi,
 		"allow_ephemeral":      limits.AllowEphemeral,
+		"max_env_cpu_milli":    limits.MaxEnvCPUMilli,
+		"max_env_mem_mi":       limits.MaxEnvMemMi,
+		"max_env_storage_gi":   limits.MaxEnvStorageGi,
 	})
 }
 
@@ -75,6 +95,31 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request, u 
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if math.IsNaN(req.CPUOvercommitRatio) || math.IsInf(req.CPUOvercommitRatio, 0) || req.CPUOvercommitRatio < 1 || req.CPUOvercommitRatio > 5 {
+		writeError(w, http.StatusBadRequest, "CPU 超分率必须在 1 到 5 之间")
+		return
+	}
+	if math.IsNaN(req.MemOvercommitRatio) || math.IsInf(req.MemOvercommitRatio, 0) || req.MemOvercommitRatio < 1 || req.MemOvercommitRatio > 5 {
+		writeError(w, http.StatusBadRequest, "内存超分率必须在 1 到 5 之间")
+		return
+	}
+	req.CPUOvercommitRatio = math.Round(req.CPUOvercommitRatio*10) / 10
+	req.MemOvercommitRatio = math.Round(req.MemOvercommitRatio*10) / 10
+	nodes, _, _, err := s.kube.NodeCapacity(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取集群节点失败: "+err.Error())
+		return
+	}
+	cpu, mem, workerCount := kube.CalculatePlatformLimits(nodes, req.CPUOvercommitRatio, req.MemOvercommitRatio)
+	if workerCount == 0 {
+		writeError(w, http.StatusBadRequest, "没有可用的工作节点，无法计算平台总资源上限")
+		return
+	}
+	if cpu <= 0 || mem <= 0 {
+		writeError(w, http.StatusBadRequest, "扣除工作节点预留后可分配资源不足，无法计算平台总资源上限")
+		return
+	}
+	req.CPUMilli, req.MemMi = cpu, mem
 	updated, err := s.db.ReserveUpdatePlatformLimits(r.Context(), req)
 	if err != nil {
 		var qe *db.QuotaError

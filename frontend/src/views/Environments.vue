@@ -102,6 +102,7 @@
           </div>
           <div v-if="selectedQuota" class="tpl-hint" style="margin-bottom: 8px">
             配额：CPU {{ cpuCores(selectedQuota.cpu) }} 核 · 内存 {{ memGiB(selectedQuota.mem) }} GiB · 可用存储 {{ gi(selectedQuota.storage - (selectedQuota.used_storage || 0)) }} GiB
+            <br>单环境上限：CPU {{ cpuCores(maxEnvCpuMilli) }} 核 · 内存 {{ memGiB(maxEnvMemMi) }} GiB · 存储 {{ gi(maxEnvStorageGi) }} GiB
           </div>
           <div v-if="cpuHint || memHint || storageHint" class="tpl-hint hint-warn" style="margin-bottom: 8px">
             {{ cpuHint || memHint || storageHint }}
@@ -219,6 +220,9 @@ const categories = ref([])
 const sharedStorages = ref([])
 const ephemeralStorageMi = ref(500)
 const allowEphemeral = ref(true)
+const maxEnvCpuMilli = ref(8000)
+const maxEnvMemMi = ref(16384)
+const maxEnvStorageGi = ref(100)
 const loading = ref(false)
 const createDialog = ref(false)
 const creating = ref(false)
@@ -329,7 +333,11 @@ const freeStorageGi = computed(() => {
   return q ? Math.max(0, q.storage - (q.used_storage || 0)) : null
 })
 const storageHint = computed(() => {
-  if (!form.rootpv || freeStorageGi.value === null) return ''
+  if (!form.rootpv) return ''
+  if (Number(form.storage_gib) > maxEnvStorageGi.value) {
+    return `当前填写 ${form.storage_gib} GiB，超过单环境存储上限 ${gi(maxEnvStorageGi.value)} GiB，请调小容量`
+  }
+  if (freeStorageGi.value === null) return ''
   if (Number(form.storage_gib) > freeStorageGi.value) {
     return `当前填写 ${form.storage_gib} GiB，超过可用存储 ${freeStorageGi.value} GiB，请调小容量或联系管理员提高配额`
   }
@@ -337,17 +345,25 @@ const storageHint = computed(() => {
 })
 
 const cpuHint = computed(() => {
+  const cpuMilli = Math.round(Number(form.cpu_cores) * 1000)
+  if (cpuMilli > maxEnvCpuMilli.value) {
+    return `当前填写 ${form.cpu_cores} 核，超过单环境 CPU 上限 ${cpuCores(maxEnvCpuMilli.value)} 核，请调小或联系管理员调整平台设置`
+  }
   const q = selectedQuota.value
   if (!q) return ''
-  if (Math.round(Number(form.cpu_cores) * 1000) > q.cpu) {
+  if (cpuMilli > q.cpu) {
     return `当前填写 ${form.cpu_cores} 核，超过 CPU 配额 ${Number((q.cpu / 1000).toFixed(2))} 核，请调小或联系管理员提高配额`
   }
   return ''
 })
 const memHint = computed(() => {
+  const memMi = Math.round(Number(form.mem_gib) * 1024)
+  if (memMi > maxEnvMemMi.value) {
+    return `当前填写 ${form.mem_gib} GiB，超过单环境内存上限 ${memGiB(maxEnvMemMi.value)} GiB，请调小或联系管理员调整平台设置`
+  }
   const q = selectedQuota.value
   if (!q) return ''
-  if (Math.round(Number(form.mem_gib) * 1024) > q.mem) {
+  if (memMi > q.mem) {
     return `当前填写 ${form.mem_gib} GiB，超过内存配额 ${Number((q.mem / 1024).toFixed(2))} GiB，请调小或联系管理员提高配额`
   }
   return ''
@@ -378,9 +394,15 @@ async function loadOptions() {
     const ps = await api.get('/platform-settings')
     ephemeralStorageMi.value = Number(ps.ephemeral_storage_mi) || 500
     allowEphemeral.value = ps.allow_ephemeral !== false
+    maxEnvCpuMilli.value = Number(ps.max_env_cpu_milli) || 8000
+    maxEnvMemMi.value = Number(ps.max_env_mem_mi) || 16384
+    maxEnvStorageGi.value = Number(ps.max_env_storage_gi) || 100
   } catch {
     ephemeralStorageMi.value = 500
     allowEphemeral.value = true
+    maxEnvCpuMilli.value = 8000
+    maxEnvMemMi.value = 16384
+    maxEnvStorageGi.value = 100
   }
   await auth.fetchMe().catch(() => {})
   try {
@@ -466,9 +488,9 @@ function applyTemplateDefaults() {
     if (form.rootpv && !t.rootpv) form.rootpv = false
     if (!form.rootpv && !t.ephemeral) form.rootpv = true
   }
-  form.cpu_cores = Math.max(0.1, Number(t.cpu_milli) / 1000)
-  form.mem_gib = Math.max(0.25, Number(t.mem_mi) / 1024)
-  form.storage_gib = form.rootpv ? (Number(t.storage_gi) || 10) : 0
+  form.cpu_cores = Math.min(Math.max(0.1, Number(t.cpu_milli) / 1000), maxEnvCpuMilli.value / 1000)
+  form.mem_gib = Math.min(Math.max(0.25, Number(t.mem_mi) / 1024), maxEnvMemMi.value / 1024)
+  form.storage_gib = form.rootpv ? Math.min(Number(t.storage_gi) || 10, maxEnvStorageGi.value) : 0
   // 模板不提供的服务：强制关闭且不渲染开关；提供的服务：默认开启，用户可自行关闭。
   form.graphical = t.graphical !== false
   form.coder_enabled = t.coder_enabled !== false
@@ -539,6 +561,18 @@ async function create() {
   const storage = rootPV ? Math.round(Number(form.storage_gib)) : 0
   if (rootPV && storage <= 0) {
     ElMessage.warning('持久化模式必须配置大于 0 的存储容量')
+    return
+  }
+  if (cpu > maxEnvCpuMilli.value) {
+    ElMessage.warning(`单环境 CPU 不能超过平台单环境上限 ${cpuCores(maxEnvCpuMilli.value)} 核`)
+    return
+  }
+  if (mem > maxEnvMemMi.value) {
+    ElMessage.warning(`单环境内存不能超过平台单环境上限 ${memGiB(maxEnvMemMi.value)} GiB`)
+    return
+  }
+  if (rootPV && storage > maxEnvStorageGi.value) {
+    ElMessage.warning(`单环境存储不能超过平台单环境上限 ${gi(maxEnvStorageGi.value)} GiB`)
     return
   }
   const q = selectedQuota.value
