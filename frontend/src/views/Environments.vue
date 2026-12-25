@@ -64,8 +64,13 @@
           <div class="tpl-field tpl-single">
             <div class="tpl-label">主机名称</div>
             <el-form-item prop="name" style="margin-bottom: 0">
-              <el-input v-model="form.name" maxlength="48" placeholder="留空自动生成" />
+              <el-input v-model="form.name" :maxlength="maxSuffixLen" placeholder="留空自动生成">
+                <template #prepend>{{ usernamePrefix }}-</template>
+              </el-input>
             </el-form-item>
+            <div class="tpl-hint" style="margin-top: 6px">
+              最终主机名：<span class="mono">{{ fullHostname || `${usernamePrefix}-自动生成` }}</span>
+            </div>
           </div>
           <div v-if="selectedTemplate" class="tpl-field tpl-single">
             <div class="tpl-label">环境模式</div>
@@ -231,15 +236,20 @@ const form = reactive({
 // 主机名 = K8s Pod 名称与 headless Service 名称；非 headless Service 使用 svc-<主机名>-<kind>
 const formRef = ref(null)
 const HOSTNAME_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/
-const defaultHostnameHint = computed(() => {
+const usernamePrefix = computed(() => {
   let base = (auth.user?.username || 'user').toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .replace(/-+/g, '-')
+  if (base.length > 42) base = base.slice(0, 42).replace(/-+$/g, '')
   if (!base) base = 'user'
-  let name = `${base}-xxxxx`
-  if (name.startsWith('svc-')) name = `ws-${name.slice(4)}`
-  return name
+  if (base.startsWith('svc-')) base = `ws-${base.slice(4)}`
+  return base
+})
+const maxSuffixLen = computed(() => Math.max(1, 48 - usernamePrefix.value.length - 1))
+const fullHostname = computed(() => {
+  const suffix = (form.name || '').trim()
+  return suffix ? `${usernamePrefix.value}-${suffix}` : ''
 })
 const rules = {
   name: [{
@@ -249,16 +259,12 @@ const rules = {
         callback()
         return
       }
-      if (v.length > 48) {
-        callback(new Error('主机名称最长 48 个字符'))
+      if (v.length > maxSuffixLen.value) {
+        callback(new Error(`主机名称后缀最长 ${maxSuffixLen.value} 个字符`))
         return
       }
       if (!HOSTNAME_RE.test(v)) {
-        callback(new Error('只能使用小写字母、数字和连字符，且需以字母或数字开头结尾'))
-        return
-      }
-      if (v.startsWith('svc-')) {
-        callback(new Error('主机名称不能以 svc- 开头，该前缀保留给平台服务'))
+        callback(new Error('名称只能使用小写字母、数字和连字符，且需以字母或数字开头结尾'))
         return
       }
       callback()
@@ -566,7 +572,7 @@ async function create() {
   creating.value = true
   try {
     await api.post('/environments', {
-      name: form.name.trim(),
+      name: fullHostname.value,
       cpu_milli: cpu,
       mem_mi: mem,
       storage_gi: storage,

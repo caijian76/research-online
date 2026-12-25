@@ -37,11 +37,7 @@ func validateHostname(name string) error {
 
 // defaultHostname 按「用户名-5 位 hash」生成默认主机名。
 func defaultHostname(username string) string {
-	name := hostnameBase(username) + "-" + auth.RandomSuffix(5)
-	if strings.HasPrefix(name, kube.ServiceNamePrefix) {
-		name = "ws-" + strings.TrimPrefix(name, kube.ServiceNamePrefix)
-	}
-	return name
+	return hostnameBase(username) + "-" + auth.RandomSuffix(5)
 }
 
 // hostnameBase 把用户名规整成可用作主机名前缀的形式：转小写、非 [a-z0-9]
@@ -65,6 +61,9 @@ func hostnameBase(username string) string {
 	}
 	if s == "" {
 		s = "user"
+	}
+	if strings.HasPrefix(s, kube.ServiceNamePrefix) {
+		s = "ws-" + strings.TrimPrefix(s, kube.ServiceNamePrefix)
 	}
 	return s
 }

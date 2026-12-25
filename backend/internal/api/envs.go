@@ -418,6 +418,13 @@ func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request,
 	}
 
 	hostname := strings.TrimSpace(req.Name)
+	if hostname != "" {
+		prefix := hostnameBase(u.Username)
+		if !strings.HasPrefix(hostname, prefix+"-") {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("主机名称必须以「%s-」开头", prefix))
+			return
+		}
+	}
 	if err := validateHostname(hostname); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
