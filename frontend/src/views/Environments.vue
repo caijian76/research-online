@@ -4,15 +4,11 @@
       <div>
         <h2 class="page-title">科研环境</h2>
         <p class="page-sub">
-          {{ auth.isAdmin
-            ? '平台内全部科研环境，仅供查看与运维；新建环境请由研发团队成员操作'
-            : (auth.unitAdminUnits.length
-              ? '仅显示您个人创建的环境；团队内全部环境请前往「团队管理」查看'
-              : '基于容器模板创建科研环境') }}
+          {{ auth.isAdmin ? '平台内全部科研环境，可查看、运维与创建自己的环境' : '基于容器模板创建并管理自己的科研环境' }}
         </p>
       </div>
       <div>
-        <el-button v-if="!auth.isAdmin" type="primary" @click="openCreate"><el-icon><Plus /></el-icon>&nbsp;新建环境</el-button>
+        <el-button type="primary" @click="openCreate"><el-icon><Plus /></el-icon>&nbsp;新建环境</el-button>
       </div>
     </div>
 
@@ -38,7 +34,7 @@
               <el-option v-for="t in filteredTemplates" :key="t.id" :label="t.name" :value="t.id">
                 <span>{{ t.name }}</span>
                 <span style="float: right">
-                  <el-tag v-if="t.scope === 'unit'" size="small" type="warning" style="margin-left: 4px">本团队</el-tag>
+                  <el-tag v-if="t.scope === 'personal'" size="small" type="warning" style="margin-left: 4px">个人</el-tag>
                   <el-tag v-else size="small" type="info" style="margin-left: 4px">平台</el-tag>
                   <el-tag v-if="t.rootpv" size="small" type="success" style="margin-left: 4px">持久化</el-tag>
                   <el-tag v-if="t.ephemeral && allowEphemeral" size="small" type="info" style="margin-left: 4px">临时</el-tag>
@@ -119,12 +115,12 @@
                 <el-option v-for="s in sharedStorages" :key="s.id" :label="sharedStorageLabel(s)" :value="s.id">
                   <div class="shared-storage-option">
                     <span class="shared-storage-option-name">{{ s.name }}（{{ gi(s.size_gi) }} GiB{{ s.pvc_status === 'pending' ? '，创建中' : '' }}）</span>
-                    <el-tag size="small" :type="s.scope === 'unit' ? 'warning' : 'info'">{{ s.scope === 'unit' ? '团队' : '个人' }}</el-tag>
+                    <el-tag size="small" :type="s.scope === 'public' ? 'warning' : 'info'">{{ s.scope === 'public' ? '公共' : '个人' }}</el-tag>
                   </div>
                 </el-option>
               </el-select>
               <div v-if="!sharedStorages.length" class="tpl-hint hint-warn" style="margin-top: 6px">
-                暂无共享存储，请先到「共享存储」或「共享存储(团队)」页面创建。
+                暂无可用共享存储，请先到「共享存储」页面创建个人存储。
               </div>
             </div>
             <div class="tpl-row tpl-2col">
@@ -141,10 +137,10 @@
               </div>
             </div>
             <div v-if="sharedReadOnlyForced" class="tpl-hint hint-warn" style="margin-bottom: 4px">
-              团队共享存储仅创建者可读写，其他成员只能只读挂载。
+              公共共享存储仅创建者可读写，其他用户只能只读挂载。
             </div>
             <div class="tpl-hint" style="margin-bottom: 10px">
-              目录不能为 /，且不能位于 /proc、/sys、/dev、/etc 下。个人共享存储容量计入个人存储额度，团队共享存储容量计入团队存储额度，挂载不重复占用。
+              目录不能为 /，且不能位于 /proc、/sys、/dev、/etc 下。个人共享存储容量计入个人存储额度，公共共享存储容量计入平台存储额度，挂载不重复占用。
             </div>
           </template>
           <div class="tpl-section-title">服务与端口</div>
@@ -213,8 +209,6 @@ const categories = ref([])
 const sharedStorages = ref([])
 const ephemeralStorageMi = ref(500)
 const allowEphemeral = ref(true)
-const units = ref([])
-const memberships = ref([])
 const loading = ref(false)
 const createDialog = ref(false)
 const creating = ref(false)
@@ -222,7 +216,7 @@ let servicesTemplateId = null
 let offEvents = null
 
 const form = reactive({
-  unit_id: null, category_id: null, template_id: null, name: '', cpu_cores: 2, mem_gib: 4, storage_gib: 10,
+  category_id: null, template_id: null, name: '', cpu_cores: 2, mem_gib: 4, storage_gib: 10,
   root_password: '', graphical: true, vnc_password: '',
   coder_enabled: false, coder_password: '', jupyter_enabled: false, jupyter_password: '',
   shm_enabled: false, shm_mi: 1024, rootpv: true, customServices: [],
@@ -284,26 +278,27 @@ const selectedSharedStorage = computed(() => (
 ))
 const sharedReadOnlyForced = computed(() => {
   const s = selectedSharedStorage.value
-  return !!s && s.scope === 'unit' && s.user_id !== auth.user?.id
+  return !!s && s.scope === 'public' && s.user_id !== auth.user?.id
 })
 const selectedTemplate = computed(() => templates.value.find((t) => t.id === form.template_id))
 const selectedQuota = computed(() => {
-  if (!form.unit_id) return null
-  if (auth.isAdmin) {
-    const u = units.value.find((x) => x.id === form.unit_id)
-    if (!u) return null
-    return {
-      cpu: u.cpu_milli, mem: u.mem_mi, storage: u.storage_gi,
-      used_cpu: u.used_cpu_milli, used_mem: u.used_mem_mi, used_storage: u.used_storage_gi
-    }
+  const u = auth.user
+  if (!u) return null
+  return {
+    cpu: u.cpu_milli || 0,
+    mem: u.mem_mi || 0,
+    storage: u.storage_gi || 0,
+    used_cpu: u.used_cpu_milli || 0,
+    used_mem: u.used_mem_mi || 0,
+    used_storage: u.used_storage_gi || 0
   }
-  const m = memberships.value.find((x) => x.unit_id === form.unit_id)
-  if (!m) return null
-  return { cpu: m.cpu_milli, mem: m.mem_mi, storage: m.storage_gi, used_cpu: m.used_cpu_milli, used_mem: m.used_mem_mi, used_storage: m.used_storage_gi }
 })
 const quotaBlocked = computed(() => {
   const q = selectedQuota.value
   if (!q) return ''
+  if (q.cpu <= 0 && q.mem <= 0 && q.storage <= 0) {
+    return '管理员尚未为您分配资源上限，请联系系统管理员'
+  }
   if (form.rootpv && (q.storage - (q.used_storage || 0)) <= 0) {
     return '全部环境的存储额度已用尽，请删除不再使用的环境或联系管理员调整上限'
   }
@@ -368,52 +363,24 @@ async function loadOptions() {
     ephemeralStorageMi.value = 500
     allowEphemeral.value = true
   }
-  if (auth.isAdmin) {
-    units.value = await api.get('/admin/units')
-  } else {
-    const me = await auth.fetchMe()
-    memberships.value = me.memberships || []
-    units.value = memberships.value.map((m) => ({
-      id: m.unit_id,
-      name: m.unit_name,
-      cpu_milli: m.cpu_milli,
-      mem_mi: m.mem_mi,
-      storage_gi: m.storage_gi,
-      used_cpu_milli: m.used_cpu_milli,
-      used_mem_mi: m.used_mem_mi,
-      used_storage_gi: m.used_storage_gi
-    }))
-    try {
-      const [personal, unitStorages] = await Promise.all([
-        api.get('/shared-storages').catch(() => []),
-        api.get('/unit-shared-storages').catch(() => [])
-      ])
-      sharedStorages.value = [...personal, ...unitStorages]
-    } catch {
-      sharedStorages.value = []
-    }
+  await auth.fetchMe().catch(() => {})
+  try {
+    const [personal, publicList] = await Promise.all([
+      api.get('/shared-storages').catch(() => []),
+      api.get('/public-storages').catch(() => [])
+    ])
+    sharedStorages.value = [...personal, ...publicList]
+  } catch {
+    sharedStorages.value = []
   }
 }
 
 async function openCreate() {
-  if (auth.isAdmin) {
-    ElMessage.warning('平台管理员仅可查看与运维环境，新建环境请由研发团队成员操作')
-    return
-  }
   try {
     await loadOptions()
   } catch {
     return
   }
-  if (!memberships.value.length) {
-    ElMessage.warning('您还没有加入任何团队，请联系管理员')
-    return
-  }
-  if (memberships.value.length > 1) {
-    ElMessage.warning('您隶属于多个团队，系统无法自动确定所属团队，请联系管理员')
-    return
-  }
-  form.unit_id = memberships.value[0].unit_id
   const firstCategory = categories.value.find((c) => usableTemplates.value.some((t) => t.category_id === c.id))
     || categories.value[0]
   form.category_id = firstCategory?.id ?? null
@@ -525,7 +492,7 @@ async function create() {
       return
     }
   }
-  if (!form.unit_id || !form.category_id || !form.template_id) {
+  if (!form.category_id || !form.template_id) {
     ElMessage.warning('请选择模板类别和模板')
     return
   }
@@ -625,7 +592,6 @@ async function create() {
       jupyter_password: form.jupyter_enabled ? form.jupyter_password || undefined : undefined,
       shm_enabled: !!form.shm_enabled,
       shm_mi: shmMi,
-      unit_id: form.unit_id,
       template_id: form.template_id,
       rootpv: rootPV,
       services,

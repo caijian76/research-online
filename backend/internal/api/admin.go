@@ -28,8 +28,10 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request, u *mod
 		DisplayName string `json:"display_name"`
 		Email       string `json:"email"`
 		Role        string `json:"role"`
-		UnitID      int64  `json:"unit_id"`
 		IsAdmin     bool   `json:"is_platform_admin"`
+		CPUMilli    int64  `json:"cpu_milli"`
+		MemMi       int64  `json:"mem_mi"`
+		StorageGi   int64  `json:"storage_gi"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -47,39 +49,37 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request, u *mod
 	role := strings.TrimSpace(req.Role)
 	if role == "" {
 		if req.IsAdmin {
-			role = "platform_admin"
+			role = "admin"
 		} else {
-			role = "member"
+			role = "developer"
 		}
 	}
-	if role != "platform_admin" && role != "unit_admin" && role != "member" {
-		writeError(w, http.StatusBadRequest, "无效的身份类型")
+	if role == "platform_admin" {
+		role = "admin"
+	}
+	if role == "unit_admin" || role == "member" {
+		role = "developer"
+	}
+	if role != "admin" && role != "developer" {
+		writeError(w, http.StatusBadRequest, "无效的角色类型")
 		return
 	}
-	isAdmin := role == "platform_admin"
-	var unit *models.Unit
-	if !isAdmin {
-		if req.UnitID <= 0 {
-			writeError(w, http.StatusBadRequest, "团队管理员和科研人员必须选择所属研发团队")
-			return
-		}
-		var err error
-		unit, err = s.db.GetUnit(r.Context(), req.UnitID)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "所属研发团队不存在")
-			return
-		}
+	if _, err := s.platformLimitsOrInit(r); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
-	user, err := s.db.CreateUserWithMembership(r.Context(), req.Username, req.Password, req.DisplayName, req.Email, isAdmin, role, req.UnitID)
+	isAdmin := role == "admin"
+	user, err := s.db.ReserveCreateUser(r.Context(), req.Username, req.Password, req.DisplayName, req.Email, isAdmin, req.CPUMilli, req.MemMi, req.StorageGi)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "创建用户失败（用户名可能已存在）")
+		var qe *db.QuotaError
+		if errors.As(err, &qe) {
+			writeError(w, http.StatusBadRequest, qe.Message)
+			return
+		}
+		writeError(w, http.StatusBadRequest, "创建用户失败（用户名可能已存在）: "+err.Error())
 		return
 	}
-	detail := role
-	if unit != nil {
-		detail = unit.Name + "/" + role
-	}
-	s.db.Audit(r.Context(), u.ID, u.Username, "create_user", user.Username, detail)
+	s.db.Audit(r.Context(), u.ID, u.Username, "create_user", user.Username, role)
 	writeJSON(w, http.StatusCreated, user)
 }
 
@@ -101,6 +101,9 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request, u *mod
 		Disabled    *bool  `json:"disabled"`
 		Password    string `json:"password"`
 		Role        string `json:"role"`
+		CPUMilli    *int64 `json:"cpu_milli"`
+		MemMi       *int64 `json:"mem_mi"`
+		StorageGi   *int64 `json:"storage_gi"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -108,47 +111,56 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request, u *mod
 	}
 	isAdmin := target.IsPlatformAdmin
 	role := strings.TrimSpace(req.Role)
-	syncRole := false
 	if role != "" {
-		if role != "platform_admin" && role != "unit_admin" && role != "member" {
-			writeError(w, http.StatusBadRequest, "无效的身份类型")
+		if role == "platform_admin" {
+			role = "admin"
+		}
+		if role == "unit_admin" || role == "member" {
+			role = "developer"
+		}
+		if role != "admin" && role != "developer" {
+			writeError(w, http.StatusBadRequest, "无效的角色类型")
 			return
 		}
-		isAdmin = role == "platform_admin"
-		if role != "platform_admin" {
-			memberships, err := s.db.ListUserMemberships(r.Context(), id)
-			if err != nil {
-				writeError(w, http.StatusInternalServerError, err.Error())
-				return
-			}
-			if len(memberships) == 0 {
-				if target.IsPlatformAdmin || role == "unit_admin" {
-					writeError(w, http.StatusBadRequest, "该用户未加入研发团队；编辑用户不能修改团队信息，请先在团队管理中为其添加团队")
-					return
-				}
-			} else {
-				syncRole = true
-			}
-		}
+		isAdmin = role == "admin"
 	} else if req.IsAdmin != nil {
 		isAdmin = *req.IsAdmin
+	}
+	cpu, mem, storage := target.CPUMilli, target.MemMi, target.StorageGi
+	if req.CPUMilli != nil {
+		cpu = *req.CPUMilli
+	}
+	if req.MemMi != nil {
+		mem = *req.MemMi
+	}
+	if req.StorageGi != nil {
+		storage = *req.StorageGi
 	}
 	disabled := target.Disabled
 	if req.Disabled != nil {
 		disabled = *req.Disabled
 	}
 	if target.ID == u.ID && (!isAdmin || disabled) {
-		writeError(w, http.StatusBadRequest, "不能取消自己的平台管理员权限或禁用自己")
+		writeError(w, http.StatusBadRequest, "不能取消自己的系统管理员权限或禁用自己")
 		return
 	}
 	if req.Password != "" && len(req.Password) < 8 {
 		writeError(w, http.StatusBadRequest, "密码长度至少 8 位")
 		return
 	}
-	if err := s.db.UpdateUserAndRolesReserved(r.Context(), id, req.DisplayName, req.Email, isAdmin, disabled, req.Password, role, syncRole); err != nil {
+	if _, err := s.platformLimitsOrInit(r); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := s.db.ReserveUpdateUser(r.Context(), id, req.DisplayName, req.Email, isAdmin, disabled, req.Password, cpu, mem, storage); err != nil {
 		var qe *db.QuotaError
 		if errors.As(err, &qe) {
 			writeError(w, http.StatusBadRequest, qe.Message)
+			return
+		}
+		var ce *db.ConflictError
+		if errors.As(err, &ce) {
+			writeError(w, http.StatusConflict, ce.Message)
 			return
 		}
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -217,22 +229,7 @@ func validUsername(name string) bool {
 }
 
 func (s *Server) handleListTemplates(w http.ResponseWriter, r *http.Request, u *models.User) {
-	var templates []models.Template
-	var err error
-	if u.IsPlatformAdmin {
-		templates, err = s.db.ListTemplatesForUser(r.Context(), true, nil)
-	} else {
-		ms, mErr := s.db.ListUserMemberships(r.Context(), u.ID)
-		if mErr != nil {
-			writeError(w, http.StatusInternalServerError, mErr.Error())
-			return
-		}
-		units := make([]int64, 0, len(ms))
-		for _, m := range ms {
-			units = append(units, m.UnitID)
-		}
-		templates, err = s.db.ListTemplatesForUser(r.Context(), false, units)
-	}
+	templates, err := s.db.ListTemplatesForUser(r.Context(), u.ID, u.IsPlatformAdmin)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -241,12 +238,135 @@ func (s *Server) handleListTemplates(w http.ResponseWriter, r *http.Request, u *
 }
 
 func (s *Server) handleAdminListTemplates(w http.ResponseWriter, r *http.Request, u *models.User) {
-	templates, err := s.db.ListPlatformTemplates(r.Context(), true)
+	templates, err := s.db.ListAllTemplatesForAdmin(r.Context(), true)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, templates)
+}
+
+func (s *Server) handleListPersonalTemplates(w http.ResponseWriter, r *http.Request, u *models.User) {
+	templates, err := s.db.ListPersonalTemplates(r.Context(), u.ID, true)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, templates)
+}
+
+func (s *Server) handleCreatePersonalTemplate(w http.ResponseWriter, r *http.Request, u *models.User) {
+	var req models.Template
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	req.Scope = "personal"
+	req.CreatedBy = u.ID
+	req.CreatedByName = u.Username
+	owner := u.ID
+	if msg := s.applyTemplateCustomImage(r, &req, &owner); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	if msg := validateTemplate(req); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	exists, err := s.db.TemplateCategoryExists(r.Context(), req.CategoryID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !exists {
+		writeError(w, http.StatusBadRequest, "模板类别不存在")
+		return
+	}
+	tpl, err := s.db.CreateTemplate(r.Context(), req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "创建个人模板失败（同名模板可能已存在）: "+err.Error())
+		return
+	}
+	s.db.Audit(r.Context(), u.ID, u.Username, "create_personal_template", tpl.Name, "")
+	writeJSON(w, http.StatusCreated, tpl)
+}
+
+func (s *Server) handleUpdatePersonalTemplate(w http.ResponseWriter, r *http.Request, u *models.User) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	existing, err := s.db.GetTemplate(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "模板不存在")
+		return
+	}
+	if existing.Scope != "personal" || existing.CreatedBy != u.ID {
+		writeError(w, http.StatusForbidden, "无权修改该个人模板")
+		return
+	}
+	req := *existing
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	req.ID = id
+	req.Scope = "personal"
+	req.CreatedBy = existing.CreatedBy
+	req.CreatedByName = existing.CreatedByName
+	owner := existing.CreatedBy
+	if msg := s.applyTemplateCustomImage(r, &req, &owner); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	if msg := validateTemplate(req); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	exists, err := s.db.TemplateCategoryExists(r.Context(), req.CategoryID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !exists {
+		writeError(w, http.StatusBadRequest, "模板类别不存在")
+		return
+	}
+	if err := s.db.UpdateTemplate(r.Context(), req); err != nil {
+		writeError(w, http.StatusBadRequest, "更新模板失败（同名模板可能已存在）: "+err.Error())
+		return
+	}
+	s.db.Audit(r.Context(), u.ID, u.Username, "update_personal_template", req.Name, "")
+	updated, err := s.db.GetTemplate(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleDeletePersonalTemplate(w http.ResponseWriter, r *http.Request, u *models.User) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	existing, err := s.db.GetTemplate(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "模板不存在")
+		return
+	}
+	if existing.Scope != "personal" || existing.CreatedBy != u.ID {
+		writeError(w, http.StatusForbidden, "无权删除该个人模板")
+		return
+	}
+	if err := s.db.DeleteTemplate(r.Context(), id); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.db.Audit(r.Context(), u.ID, u.Username, "delete_personal_template", existing.Name, "")
+	writeJSON(w, http.StatusOK, map[string]string{"message": "模板已删除"})
 }
 
 func (s *Server) handleListTemplateCategories(w http.ResponseWriter, r *http.Request, u *models.User) {
@@ -258,29 +378,7 @@ func (s *Server) handleListTemplateCategories(w http.ResponseWriter, r *http.Req
 	writeJSON(w, http.StatusOK, categories)
 }
 
-// canManageTemplateCategories 判断当前用户是否有权维护全局模板类别：平台管理员或任一研发团队的管理员。
-func (s *Server) canManageTemplateCategories(r *http.Request, u *models.User) (bool, string) {
-	if u.IsPlatformAdmin {
-		return true, ""
-	}
-	ms, err := s.db.ListUserMemberships(r.Context(), u.ID)
-	if err != nil {
-		return false, err.Error()
-	}
-	for _, m := range ms {
-		if m.Role == "unit_admin" {
-			return true, ""
-		}
-	}
-	return false, "需要平台管理员或团队管理员权限"
-}
-
 func (s *Server) handleCreateTemplateCategory(w http.ResponseWriter, r *http.Request, u *models.User) {
-	ok, msg := s.canManageTemplateCategories(r, u)
-	if !ok {
-		writeError(w, http.StatusForbidden, msg)
-		return
-	}
 	var req struct {
 		Name string `json:"name"`
 	}
@@ -385,7 +483,6 @@ func (s *Server) handleCreateTemplate(w http.ResponseWriter, r *http.Request, u 
 		return
 	}
 	req.Scope = "platform"
-	req.UnitID = nil
 	req.CreatedBy = u.ID
 	req.CreatedByName = u.Username
 	if msg := s.applyTemplateCustomImage(r, &req, nil); msg != "" {
@@ -431,8 +528,7 @@ func (s *Server) handleUpdateTemplate(w http.ResponseWriter, r *http.Request, u 
 		return
 	}
 	req.ID = id
-	req.Scope = "platform"
-	req.UnitID = nil
+	req.Scope = existing.Scope
 	req.CreatedBy = existing.CreatedBy
 	req.CreatedByName = existing.CreatedByName
 	if msg := s.applyTemplateCustomImage(r, &req, nil); msg != "" {
@@ -575,7 +671,7 @@ func validateTemplate(t models.Template) string {
 	return ""
 }
 
-func (s *Server) applyTemplateCustomImage(r *http.Request, t *models.Template, allowedUnitID *int64) string {
+func (s *Server) applyTemplateCustomImage(r *http.Request, t *models.Template, ownerUserID *int64) string {
 	if t.CustomImageID != nil && *t.CustomImageID > 0 {
 		img, err := s.db.GetCustomImage(r.Context(), *t.CustomImageID)
 		if err != nil {
@@ -584,8 +680,8 @@ func (s *Server) applyTemplateCustomImage(r *http.Request, t *models.Template, a
 		if img.Status != "ready" {
 			return "只能选择已发布的自定义镜像"
 		}
-		if allowedUnitID != nil && (img.OwnerUnitID == nil || *img.OwnerUnitID != *allowedUnitID) {
-			return "团队模板只能选择本团队创建的自定义镜像"
+		if ownerUserID != nil && img.CreatedBy != *ownerUserID {
+			return "个人模板只能选择自己创建的自定义镜像"
 		}
 		if img.ManifestDigest == "" {
 			return "自定义镜像缺少 digest，不能绑定"

@@ -8,23 +8,23 @@
           <div class="env">Research Cloud Platform</div>
         </div>
       </div>
-      <h1>为科研人员提供<br />开箱即用的持久化容器环境</h1>
+      <h1>为研发人员提供<br />开箱即用的持久化容器环境</h1>
       <p>
         基于 Kubernetes 与 RootPV 持久化根文件系统，几分钟内获得带多种功能(包含SSH文本界面、图形化界面、CodeServer、Jupyter)的科研工作空间。
-        平台按研发团队隔离命名空间，支持多级资源配额管理。
+        平台区分系统管理员与研发人员两级身份，支持个人资源配额与个人模板、自定义镜像能力。
       </p>
       <div class="hero-badges">
         <span>RootPV 根目录持久化</span>
         <span>SSH 直连</span>
         <span>noVNC 桌面</span>
-        <span>团队级资源配额</span>
+        <span>个人资源配额</span>
         <span>模板化交付</span>
       </div>
     </div>
     <div class="login-panel">
       <div class="login-card">
         <h2>登录平台</h2>
-        <div class="sub">使用平台或研发团队分配的账号登录</div>
+        <div class="sub">使用系统管理员分配的账号登录</div>
         <el-alert v-if="expired" type="warning" :closable="false" show-icon title="登录状态已失效，请重新登录"
           style="margin-bottom: 16px" />
         <el-alert v-if="error" type="error" :closable="false" show-icon :title="error" style="margin-bottom: 16px" />

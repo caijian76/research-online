@@ -6,7 +6,7 @@
         <div>
           <div class="ws-name">{{ env?.name || 'WebSSH 终端' }}</div>
           <div class="ws-sub">
-            <template v-if="env">{{ env.unit_name }} · 命名空间 {{ env.namespace }}</template>
+            <template v-if="env">命名空间 {{ env.namespace }}</template>
             <template v-else>正在加载环境信息…</template>
           </div>
         </div>

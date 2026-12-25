@@ -26,12 +26,11 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request, u *model
 			return
 		}
 	}
-	allocated, err := s.db.SumUnitLimits(r.Context())
+	allocated, err := s.db.GetPlatformAllocated(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	unitCount, _ := s.db.CountUnits(r.Context())
 	userCount, _ := s.db.CountUsers(r.Context())
 	envCount, runningCount, _ := s.db.CountEnvironments(r.Context())
 	writeJSON(w, http.StatusOK, models.Overview{
@@ -40,7 +39,6 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request, u *model
 		ClusterMemMi:       clusterMem,
 		PlatformLimits:     limits,
 		Allocated:          allocated,
-		UnitCount:          unitCount,
 		UserCount:          userCount,
 		EnvCount:           envCount,
 		RunningEnvCount:    runningCount,
@@ -85,6 +83,10 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request, u 
 			return
 		}
 		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := s.kube.EnsureWorkspaceNamespace(r.Context(), s.cfg.WorkspaceNamespace, updated.CPUMilli, updated.MemMi, updated.StorageGi); err != nil {
+		writeError(w, http.StatusInternalServerError, "更新集群命名空间配额失败: "+err.Error())
 		return
 	}
 	s.db.Audit(r.Context(), u.ID, u.Username, "update_platform_limits", "", "")

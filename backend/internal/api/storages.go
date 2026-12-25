@@ -32,8 +32,8 @@ func storagePVCName(username, name string) string {
 	return storageOwnerName(username) + "-" + name
 }
 
-func unitSharedPVCName(name string) string {
-	return "unit-shared-" + name
+func publicSharedPVCName(name string) string {
+	return "public-shared-" + name
 }
 
 func validStorageName(name string) bool {
@@ -55,10 +55,6 @@ func (s *Server) decorateSharedStorages(ctx context.Context, list []models.Share
 }
 
 func (s *Server) handleListSharedStorages(w http.ResponseWriter, r *http.Request, u *models.User) {
-	if u.IsPlatformAdmin {
-		writeError(w, http.StatusForbidden, "平台管理员不提供共享存储功能")
-		return
-	}
 	list, err := s.db.ListSharedStoragesByUser(r.Context(), u.ID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -69,10 +65,6 @@ func (s *Server) handleListSharedStorages(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleCreateSharedStorage(w http.ResponseWriter, r *http.Request, u *models.User) {
-	if u.IsPlatformAdmin {
-		writeError(w, http.StatusForbidden, "平台管理员不提供共享存储功能")
-		return
-	}
 	var req struct {
 		Name   string `json:"name"`
 		SizeGi int64  `json:"size_gi"`
@@ -90,35 +82,6 @@ func (s *Server) handleCreateSharedStorage(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "共享存储大小必须大于 0 GiB")
 		return
 	}
-
-	memberships, err := s.db.ListUserMemberships(r.Context(), u.ID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if len(memberships) == 0 {
-		writeError(w, http.StatusForbidden, "您尚未加入任何团队，请联系管理员")
-		return
-	}
-	if len(memberships) > 1 {
-		writeError(w, http.StatusBadRequest, "您隶属于多个团队，系统无法自动确定所属团队，请联系管理员")
-		return
-	}
-	membership := memberships[0]
-	if membership.StorageGi <= 0 {
-		writeError(w, http.StatusForbidden, "团队管理员尚未为您分配存储额度")
-		return
-	}
-	unit, err := s.db.GetUnit(r.Context(), membership.UnitID)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "团队不存在")
-		return
-	}
-	if unit.Disabled {
-		writeError(w, http.StatusBadRequest, "该团队已被禁用")
-		return
-	}
-
 	exists, err := s.db.SharedStorageNameExists(r.Context(), u.ID, name)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -128,15 +91,16 @@ func (s *Server) handleCreateSharedStorage(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusConflict, "已存在同名共享存储，请更换名称")
 		return
 	}
+	ns := s.cfg.WorkspaceNamespace
 	pvcName := storagePVCName(u.Username, name)
-	if taken, err := s.db.SharedStoragePVCExists(r.Context(), unit.Namespace, pvcName); err != nil {
+	if taken, err := s.db.SharedStoragePVCExists(r.Context(), ns, pvcName); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	} else if taken {
 		writeError(w, http.StatusConflict, "生成的 PVC 名称已被占用，请更换存储名称")
 		return
 	}
-	if taken, err := s.db.EnvironmentPVCExists(r.Context(), unit.Namespace, pvcName); err != nil {
+	if taken, err := s.db.EnvironmentPVCExists(r.Context(), ns, pvcName); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	} else if taken {
@@ -146,10 +110,9 @@ func (s *Server) handleCreateSharedStorage(w http.ResponseWriter, r *http.Reques
 
 	rec, err := s.db.ReserveSharedStorage(r.Context(), &models.SharedStorage{
 		UserID:    u.ID,
-		UnitID:    unit.ID,
 		Name:      name,
 		PVCName:   pvcName,
-		Namespace: unit.Namespace,
+		Namespace: ns,
 		SizeGi:    req.SizeGi,
 		Scope:     "personal",
 	})
@@ -162,25 +125,23 @@ func (s *Server) handleCreateSharedStorage(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, "保存共享存储记录失败: "+err.Error())
 		return
 	}
-	if err := s.kube.CreateSharedStoragePVC(r.Context(), unit.Namespace, pvcName, storageOwnerName(u.Username), req.SizeGi); err != nil {
+	if err := s.kube.CreateSharedStoragePVC(r.Context(), ns, pvcName, storageOwnerName(u.Username), req.SizeGi); err != nil {
 		if relErr := s.db.DeleteSharedStorageReserved(r.Context(), rec.ID); relErr != nil {
 			log.Printf("rollback shared storage reservation %d: %v", rec.ID, relErr)
 		}
 		writeError(w, http.StatusInternalServerError, "创建共享存储 PVC 失败: "+err.Error())
 		return
 	}
-	s.db.Audit(r.Context(), u.ID, u.Username, "create_shared_storage", rec.Name, unit.Namespace+"/"+pvcName)
-	if status, err := s.kube.SharedStorageState(r.Context(), unit.Namespace, pvcName); err == nil {
+	s.db.Audit(r.Context(), u.ID, u.Username, "create_shared_storage", rec.Name, ns+"/"+pvcName)
+	if status, err := s.kube.SharedStorageState(r.Context(), ns, pvcName); err == nil {
 		rec.Status = status
 	}
+	rec.Username = u.Username
+	rec.DisplayName = u.DisplayName
 	writeJSON(w, http.StatusCreated, rec)
 }
 
 func (s *Server) handleUpdateSharedStorage(w http.ResponseWriter, r *http.Request, u *models.User) {
-	if u.IsPlatformAdmin {
-		writeError(w, http.StatusForbidden, "平台管理员不提供共享存储功能")
-		return
-	}
 	id, err := pathID(r, "id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -204,19 +165,6 @@ func (s *Server) handleUpdateSharedStorage(w http.ResponseWriter, r *http.Reques
 	}
 	if req.SizeGi <= rec.SizeGi {
 		writeError(w, http.StatusBadRequest, "共享存储只能扩容，不能缩小或保持不变")
-		return
-	}
-	if _, err := s.db.GetMembership(r.Context(), rec.UnitID, u.ID); err != nil {
-		writeError(w, http.StatusForbidden, "您不属于该共享存储所属团队")
-		return
-	}
-	unit, err := s.db.GetUnit(r.Context(), rec.UnitID)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "团队不存在")
-		return
-	}
-	if unit.Disabled {
-		writeError(w, http.StatusBadRequest, "该团队已被禁用")
 		return
 	}
 	oldSize := rec.SizeGi
@@ -246,10 +194,6 @@ func (s *Server) handleUpdateSharedStorage(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleDeleteSharedStorage(w http.ResponseWriter, r *http.Request, u *models.User) {
-	if u.IsPlatformAdmin {
-		writeError(w, http.StatusForbidden, "平台管理员不提供共享存储功能")
-		return
-	}
 	id, err := pathID(r, "id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -286,8 +230,7 @@ func (s *Server) handleDeleteSharedStorage(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, map[string]string{"message": "共享存储已删除"})
 }
 
-// handleListEnvSharedStorages 返回某个环境可挂载的共享存储，
-// 包括环境所属用户的个人共享存储和该团队下的团队共享存储。
+// handleListEnvSharedStorages 返回某个环境可挂载的共享存储：所属用户的个人存储 + 全部公共存储。
 func (s *Server) handleListEnvSharedStorages(w http.ResponseWriter, r *http.Request, u *models.User) {
 	env := s.getEnvForAction(w, r, u)
 	if env == nil {
@@ -298,35 +241,18 @@ func (s *Server) handleListEnvSharedStorages(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	unitList, err := s.db.ListUnitSharedStoragesByUnit(r.Context(), env.UnitID)
+	publicList, err := s.db.ListPublicSharedStorages(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	list = append(list, unitList...)
+	list = append(list, publicList...)
 	s.decorateSharedStorages(r.Context(), list)
 	writeJSON(w, http.StatusOK, list)
 }
 
-func (s *Server) handleListUnitSharedStorages(w http.ResponseWriter, r *http.Request, u *models.User) {
-	if u.IsPlatformAdmin {
-		writeError(w, http.StatusForbidden, "平台管理员不提供共享存储功能")
-		return
-	}
-	memberships, err := s.db.ListUserMemberships(r.Context(), u.ID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if len(memberships) == 0 {
-		writeJSON(w, http.StatusOK, []models.SharedStorage{})
-		return
-	}
-	if len(memberships) > 1 {
-		writeError(w, http.StatusBadRequest, "您隶属于多个团队，系统无法自动确定所属团队，请联系管理员")
-		return
-	}
-	list, err := s.db.ListUnitSharedStoragesByUnit(r.Context(), memberships[0].UnitID)
+func (s *Server) handleListPublicStorages(w http.ResponseWriter, r *http.Request, u *models.User) {
+	list, err := s.db.ListPublicSharedStorages(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -335,11 +261,7 @@ func (s *Server) handleListUnitSharedStorages(w http.ResponseWriter, r *http.Req
 	writeJSON(w, http.StatusOK, list)
 }
 
-func (s *Server) handleCreateUnitSharedStorage(w http.ResponseWriter, r *http.Request, u *models.User) {
-	if u.IsPlatformAdmin {
-		writeError(w, http.StatusForbidden, "平台管理员不提供共享存储功能")
-		return
-	}
+func (s *Server) handleCreatePublicStorage(w http.ResponseWriter, r *http.Request, u *models.User) {
 	var req struct {
 		Name   string `json:"name"`
 		SizeGi int64  `json:"size_gi"`
@@ -357,51 +279,25 @@ func (s *Server) handleCreateUnitSharedStorage(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, "共享存储大小必须大于 0 GiB")
 		return
 	}
-	memberships, err := s.db.ListUserMemberships(r.Context(), u.ID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if len(memberships) == 0 {
-		writeError(w, http.StatusForbidden, "您尚未加入任何团队，请联系管理员")
-		return
-	}
-	if len(memberships) > 1 {
-		writeError(w, http.StatusBadRequest, "您隶属于多个团队，系统无法自动确定所属团队，请联系管理员")
-		return
-	}
-	membership := memberships[0]
-	if membership.Role != "unit_admin" {
-		writeError(w, http.StatusForbidden, "需要团队管理员权限")
-		return
-	}
-	unit, err := s.db.GetUnit(r.Context(), membership.UnitID)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "团队不存在")
-		return
-	}
-	if unit.Disabled {
-		writeError(w, http.StatusBadRequest, "该团队已被禁用")
-		return
-	}
-	exists, err := s.db.UnitSharedStorageNameExists(r.Context(), unit.ID, name)
+	exists, err := s.db.PublicSharedStorageNameExists(r.Context(), name)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if exists {
-		writeError(w, http.StatusConflict, "本团队已存在同名团队共享存储，请更换名称")
+		writeError(w, http.StatusConflict, "已存在同名公共共享存储，请更换名称")
 		return
 	}
-	pvcName := unitSharedPVCName(name)
-	if taken, err := s.db.SharedStoragePVCExists(r.Context(), unit.Namespace, pvcName); err != nil {
+	ns := s.cfg.WorkspaceNamespace
+	pvcName := publicSharedPVCName(name)
+	if taken, err := s.db.SharedStoragePVCExists(r.Context(), ns, pvcName); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	} else if taken {
 		writeError(w, http.StatusConflict, "生成的 PVC 名称已被占用，请更换存储名称")
 		return
 	}
-	if taken, err := s.db.EnvironmentPVCExists(r.Context(), unit.Namespace, pvcName); err != nil {
+	if taken, err := s.db.EnvironmentPVCExists(r.Context(), ns, pvcName); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	} else if taken {
@@ -410,12 +306,11 @@ func (s *Server) handleCreateUnitSharedStorage(w http.ResponseWriter, r *http.Re
 	}
 	rec, err := s.db.ReserveSharedStorage(r.Context(), &models.SharedStorage{
 		UserID:    u.ID,
-		UnitID:    unit.ID,
 		Name:      name,
 		PVCName:   pvcName,
-		Namespace: unit.Namespace,
+		Namespace: ns,
 		SizeGi:    req.SizeGi,
-		Scope:     "unit",
+		Scope:     "public",
 	})
 	if err != nil {
 		var qe *db.QuotaError
@@ -423,18 +318,18 @@ func (s *Server) handleCreateUnitSharedStorage(w http.ResponseWriter, r *http.Re
 			writeError(w, http.StatusBadRequest, qe.Message)
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "保存共享存储记录失败: "+err.Error())
+		writeError(w, http.StatusInternalServerError, "保存公共共享存储记录失败: "+err.Error())
 		return
 	}
-	if err := s.kube.CreateSharedStoragePVC(r.Context(), unit.Namespace, pvcName, storageOwnerName("unit-"+unit.Slug), req.SizeGi); err != nil {
+	if err := s.kube.CreateSharedStoragePVC(r.Context(), ns, pvcName, "public", req.SizeGi); err != nil {
 		if relErr := s.db.DeleteSharedStorageReserved(r.Context(), rec.ID); relErr != nil {
-			log.Printf("rollback unit shared storage reservation %d: %v", rec.ID, relErr)
+			log.Printf("rollback public shared storage reservation %d: %v", rec.ID, relErr)
 		}
 		writeError(w, http.StatusInternalServerError, "创建共享存储 PVC 失败: "+err.Error())
 		return
 	}
-	s.db.Audit(r.Context(), u.ID, u.Username, "create_unit_shared_storage", rec.Name, unit.Namespace+"/"+pvcName)
-	if status, err := s.kube.SharedStorageState(r.Context(), unit.Namespace, pvcName); err == nil {
+	s.db.Audit(r.Context(), u.ID, u.Username, "create_public_storage", rec.Name, ns+"/"+pvcName)
+	if status, err := s.kube.SharedStorageState(r.Context(), ns, pvcName); err == nil {
 		rec.Status = status
 	}
 	rec.Username = u.Username
@@ -442,23 +337,15 @@ func (s *Server) handleCreateUnitSharedStorage(w http.ResponseWriter, r *http.Re
 	writeJSON(w, http.StatusCreated, rec)
 }
 
-func (s *Server) handleUpdateUnitSharedStorage(w http.ResponseWriter, r *http.Request, u *models.User) {
-	if u.IsPlatformAdmin {
-		writeError(w, http.StatusForbidden, "平台管理员不提供共享存储功能")
-		return
-	}
+func (s *Server) handleUpdatePublicStorage(w http.ResponseWriter, r *http.Request, u *models.User) {
 	id, err := pathID(r, "id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	rec, err := s.db.GetSharedStorage(r.Context(), id)
-	if err != nil || rec.Scope != "unit" {
-		writeError(w, http.StatusNotFound, "团队共享存储不存在")
-		return
-	}
-	if rec.UserID != u.ID || !s.isUnitAdmin(r, u, rec.UnitID) {
-		writeError(w, http.StatusForbidden, "仅创建者可编辑该团队共享存储")
+	if err != nil || rec.Scope != "public" {
+		writeError(w, http.StatusNotFound, "公共共享存储不存在")
 		return
 	}
 	var req struct {
@@ -470,15 +357,6 @@ func (s *Server) handleUpdateUnitSharedStorage(w http.ResponseWriter, r *http.Re
 	}
 	if req.SizeGi <= rec.SizeGi {
 		writeError(w, http.StatusBadRequest, "共享存储只能扩容，不能缩小或保持不变")
-		return
-	}
-	unit, err := s.db.GetUnit(r.Context(), rec.UnitID)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "团队不存在")
-		return
-	}
-	if unit.Disabled {
-		writeError(w, http.StatusBadRequest, "该团队已被禁用")
 		return
 	}
 	oldSize := rec.SizeGi
@@ -495,7 +373,7 @@ func (s *Server) handleUpdateUnitSharedStorage(w http.ResponseWriter, r *http.Re
 	rec = reserved
 	if err := s.kube.ResizePVC(r.Context(), rec.Namespace, rec.PVCName, req.SizeGi); err != nil {
 		if rbErr := s.db.RollbackSharedStorageSize(r.Context(), rec.ID, oldSize, req.SizeGi); rbErr != nil {
-			log.Printf("rollback unit shared storage size %d: %v", rec.ID, rbErr)
+			log.Printf("rollback public shared storage size %d: %v", rec.ID, rbErr)
 		}
 		writeError(w, http.StatusInternalServerError, "扩容共享存储失败: "+err.Error())
 		return
@@ -503,27 +381,19 @@ func (s *Server) handleUpdateUnitSharedStorage(w http.ResponseWriter, r *http.Re
 	if status, err := s.kube.SharedStorageState(r.Context(), rec.Namespace, rec.PVCName); err == nil {
 		rec.Status = status
 	}
-	s.db.Audit(r.Context(), u.ID, u.Username, "update_unit_shared_storage", rec.Name, fmt.Sprintf("%s: %dGi -> %dGi", rec.PVCName, oldSize, req.SizeGi))
+	s.db.Audit(r.Context(), u.ID, u.Username, "update_public_storage", rec.Name, fmt.Sprintf("%s: %dGi -> %dGi", rec.PVCName, oldSize, req.SizeGi))
 	writeJSON(w, http.StatusOK, rec)
 }
 
-func (s *Server) handleDeleteUnitSharedStorage(w http.ResponseWriter, r *http.Request, u *models.User) {
-	if u.IsPlatformAdmin {
-		writeError(w, http.StatusForbidden, "平台管理员不提供共享存储功能")
-		return
-	}
+func (s *Server) handleDeletePublicStorage(w http.ResponseWriter, r *http.Request, u *models.User) {
 	id, err := pathID(r, "id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	rec, err := s.db.GetSharedStorage(r.Context(), id)
-	if err != nil || rec.Scope != "unit" {
-		writeError(w, http.StatusNotFound, "团队共享存储不存在")
-		return
-	}
-	if rec.UserID != u.ID || !s.isUnitAdmin(r, u, rec.UnitID) {
-		writeError(w, http.StatusForbidden, "仅创建者可删除该团队共享存储")
+	if err != nil || rec.Scope != "public" {
+		writeError(w, http.StatusNotFound, "公共共享存储不存在")
 		return
 	}
 	if err := s.db.DeleteSharedStorageReserved(r.Context(), rec.ID); err != nil {
@@ -544,6 +414,6 @@ func (s *Server) handleDeleteUnitSharedStorage(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusInternalServerError, "删除共享存储 PVC 失败: "+err.Error())
 		return
 	}
-	s.db.Audit(r.Context(), u.ID, u.Username, "delete_unit_shared_storage", rec.Name, rec.Namespace+"/"+rec.PVCName)
-	writeJSON(w, http.StatusOK, map[string]string{"message": "共享存储已删除"})
+	s.db.Audit(r.Context(), u.ID, u.Username, "delete_public_storage", rec.Name, rec.Namespace+"/"+rec.PVCName)
+	writeJSON(w, http.StatusOK, map[string]string{"message": "公共共享存储已删除"})
 }

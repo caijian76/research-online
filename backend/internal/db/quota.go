@@ -37,19 +37,17 @@ type quotaQueryer interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
-type unitQuota struct {
-	CPUMilli  int64
-	MemMi     int64
-	StorageGi int64
-	Disabled  bool
-}
-
-// lockUnitQuota 以行锁串行化同一团队内的配额变更，必须作为事务中的第一个锁。
+// lockPlatformLimitsTx 锁定平台配额行，串行化所有配额变更事务。
 func lockPlatformLimitsTx(ctx context.Context, tx pgx.Tx) (models.PlatformLimits, error) {
 	var l models.PlatformLimits
 	err := tx.QueryRow(ctx, `SELECT cpu_milli,mem_mi,storage_gi,ephemeral_storage_mi,allow_ephemeral FROM settings WHERE id=1 FOR UPDATE`).
 		Scan(&l.CPUMilli, &l.MemMi, &l.StorageGi, &l.EphemeralStorageMi, &l.AllowEphemeral)
 	return l, err
+}
+
+func lockQuotaTx(ctx context.Context, tx pgx.Tx) error {
+	_, err := lockPlatformLimitsTx(ctx, tx)
+	return err
 }
 
 // InitPlatformLimitsIfEmpty 在 settings 行锁事务内初始化平台总资源上限。
@@ -102,13 +100,12 @@ func (d *DB) ReserveUpdatePlatformLimits(ctx context.Context, req models.Platfor
 			req.EphemeralStorageMi = 500
 		}
 	}
-	var cpu, mem, storage int64
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(sum(cpu_milli),0),COALESCE(sum(mem_mi),0),COALESCE(sum(storage_gi),0) FROM units`).
-		Scan(&cpu, &mem, &storage); err != nil {
+	cpu, mem, storage, err := platformAllocatedQ(ctx, tx)
+	if err != nil {
 		return req, err
 	}
 	if cpu > req.CPUMilli || mem > req.MemMi || storage > req.StorageGi {
-		return req, quotaErr("平台上限不能小于已分配给研发团队的资源总量")
+		return req, quotaErr("平台上限不能小于已分配给用户与公共共享存储的资源总量")
 	}
 	if _, err := tx.Exec(ctx, `UPDATE settings SET cpu_milli=$1,mem_mi=$2,storage_gi=$3,ephemeral_storage_mi=$4,allow_ephemeral=$5 WHERE id=1`,
 		req.CPUMilli, req.MemMi, req.StorageGi, req.EphemeralStorageMi, req.AllowEphemeral); err != nil {
@@ -120,215 +117,82 @@ func (d *DB) ReserveUpdatePlatformLimits(ctx context.Context, req models.Platfor
 	return req, nil
 }
 
-// ReserveCreateUnit 在 settings 行锁事务内校验平台总配额并写入团队记录。
-func (d *DB) ReserveCreateUnit(ctx context.Context, name, slug, ns, desc string, cpu, mem, storage int64) (*models.Unit, error) {
-	tx, err := d.pool.Begin(ctx)
+// platformAllocatedQ 返回所有用户配额与公共共享存储容量之和。
+func (d *DB) GetPlatformAllocated(ctx context.Context) (models.PlatformLimits, error) {
+	cpu, mem, storage, err := platformAllocatedQ(ctx, d.pool)
 	if err != nil {
-		return nil, err
+		return models.PlatformLimits{}, err
 	}
-	defer tx.Rollback(ctx)
-	limits, err := lockPlatformLimitsTx(ctx, tx)
-	if err != nil {
-		return nil, err
-	}
-	var allocatedCPU, allocatedMem, allocatedStorage int64
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(sum(cpu_milli),0),COALESCE(sum(mem_mi),0),COALESCE(sum(storage_gi),0) FROM units`).
-		Scan(&allocatedCPU, &allocatedMem, &allocatedStorage); err != nil {
-		return nil, err
-	}
-	if allocatedCPU+cpu > limits.CPUMilli || allocatedMem+mem > limits.MemMi || allocatedStorage+storage > limits.StorageGi {
-		return nil, quotaErr("超出平台剩余可分配资源，请调整上限或先修改平台总资源")
-	}
-	unit, err := scanUnit(tx.QueryRow(ctx, `INSERT INTO units (name,slug,namespace,description,cpu_milli,mem_mi,storage_gi)
-		VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING `+unitCols, name, slug, ns, desc, cpu, mem, storage))
-	if err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, err
-	}
-	return unit, nil
+	return models.PlatformLimits{CPUMilli: cpu, MemMi: mem, StorageGi: storage}, nil
 }
 
-// DeleteUnitReserved 在 settings/units 行锁事务内校验并删除团队，释放平台配额。
-func (d *DB) DeleteUnitReserved(ctx context.Context, id int64) (*models.Unit, error) {
-	tx, err := d.pool.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback(ctx)
-	if _, err := lockPlatformLimitsTx(ctx, tx); err != nil {
-		return nil, err
-	}
-	if _, err := lockUnitQuota(ctx, tx, id); err != nil {
-		return nil, err
-	}
-	unit, err := scanUnit(tx.QueryRow(ctx, `SELECT `+unitCols+` FROM units WHERE id=$1`, id))
-	if err != nil {
-		return nil, err
-	}
-	var envCount, storageCount, templateCount, customImageCount int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM environments WHERE unit_id=$1`, id).Scan(&envCount); err != nil {
-		return nil, err
-	}
-	if envCount > 0 {
-		return nil, conflictErr("该团队下仍有科研环境，请先删除全部环境再删除团队")
-	}
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM shared_storages WHERE unit_id=$1`, id).Scan(&storageCount); err != nil {
-		return nil, err
-	}
-	if storageCount > 0 {
-		return nil, conflictErr("该团队下仍有共享存储，请先删除全部共享存储再删除团队")
-	}
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM templates WHERE scope='unit' AND unit_id=$1`, id).Scan(&templateCount); err != nil {
-		return nil, err
-	}
-	if templateCount > 0 {
-		return nil, conflictErr("该团队下仍有本团队模板，请先删除全部本团队模板再删除团队")
-	}
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM custom_images WHERE owner_unit_id=$1 AND status<>'purged'`, id).Scan(&customImageCount); err != nil {
-		return nil, err
-	}
-	if customImageCount > 0 {
-		return nil, conflictErr("该团队下仍有自定义镜像，请先删除全部自定义镜像再删除团队")
-	}
-	if _, err := tx.Exec(ctx, `UPDATE custom_images SET owner_unit_id=NULL WHERE owner_unit_id=$1 AND status='purged'`, id); err != nil {
-		return nil, err
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM units WHERE id=$1`, id); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, err
-	}
-	return unit, nil
+func platformAllocatedQ(ctx context.Context, q quotaQueryer) (int64, int64, int64, error) {
+	var cpu, mem, storage int64
+	err := q.QueryRow(ctx, `SELECT
+		COALESCE((SELECT SUM(cpu_milli) FROM users),0),
+		COALESCE((SELECT SUM(mem_mi) FROM users),0),
+		COALESCE((SELECT SUM(storage_gi) FROM users),0) + COALESCE((SELECT SUM(size_gi) FROM shared_storages WHERE scope='public'),0)`).
+		Scan(&cpu, &mem, &storage)
+	return cpu, mem, storage, err
 }
 
-func lockUnitQuota(ctx context.Context, tx pgx.Tx, unitID int64) (unitQuota, error) {
-	var u unitQuota
-	err := tx.QueryRow(ctx, `SELECT cpu_milli,mem_mi,storage_gi,disabled FROM units WHERE id=$1 FOR UPDATE`, unitID).
-		Scan(&u.CPUMilli, &u.MemMi, &u.StorageGi, &u.Disabled)
+func usageByUserQ(ctx context.Context, q quotaQueryer, userID int64) (models.Usage, error) {
+	var u models.Usage
+	err := q.QueryRow(ctx, `SELECT
+		COALESCE(sum(cpu_milli) FILTER (WHERE desired_state='running'),0),
+		COALESCE(sum(mem_mi) FILTER (WHERE desired_state='running'),0),
+		COALESCE(sum(storage_gi),0) + COALESCE((SELECT sum(size_gi) FROM shared_storages WHERE user_id=$2 AND scope='personal'),0),
+		count(*)
+		FROM environments WHERE user_id=$1`, userID, userID).Scan(&u.CPUMilli, &u.MemMi, &u.StorageGi, &u.EnvCount)
+	return u, err
+}
+
+func storageByUserExcludingEnvQ(ctx context.Context, q quotaQueryer, userID, excludeEnvID int64) (int64, error) {
+	var n int64
+	err := q.QueryRow(ctx, `SELECT
+		COALESCE((SELECT sum(storage_gi) FROM environments WHERE user_id=$1 AND ($2=0 OR id<>$2)),0)
+		+ COALESCE((SELECT sum(size_gi) FROM shared_storages WHERE user_id=$1 AND scope='personal'),0)`,
+		userID, excludeEnvID).Scan(&n)
+	return n, err
+}
+
+func runningUsageByUserExcludingEnvQ(ctx context.Context, q quotaQueryer, userID, excludeEnvID int64) (int64, int64, error) {
+	var cpu, mem int64
+	err := q.QueryRow(ctx, `SELECT
+		COALESCE(sum(cpu_milli) FILTER (WHERE desired_state='running'),0),
+		COALESCE(sum(mem_mi) FILTER (WHERE desired_state='running'),0)
+		FROM environments WHERE user_id=$1 AND id<>$2`,
+		userID, excludeEnvID).Scan(&cpu, &mem)
+	return cpu, mem, err
+}
+
+// userLimitsQ 返回用户个人配额。
+func userLimitsQ(ctx context.Context, q quotaQueryer, userID int64) (cpu, mem, storage int64, err error) {
+	err = q.QueryRow(ctx, `SELECT cpu_milli,mem_mi,storage_gi FROM users WHERE id=$1`, userID).
+		Scan(&cpu, &mem, &storage)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return u, ErrNotFound
+		return 0, 0, 0, quotaErr("用户不存在")
 	}
-	return u, err
-}
-
-func usageByUnitQ(ctx context.Context, q quotaQueryer, unitID int64) (models.Usage, error) {
-	var u models.Usage
-	err := q.QueryRow(ctx, `SELECT
-		COALESCE(sum(cpu_milli) FILTER (WHERE desired_state='running'),0),
-		COALESCE(sum(mem_mi) FILTER (WHERE desired_state='running'),0),
-		COALESCE(sum(storage_gi),0) + COALESCE((SELECT sum(size_gi) FROM shared_storages WHERE unit_id=$1),0),
-		count(*)
-		FROM environments WHERE unit_id=$1`, unitID).Scan(&u.CPUMilli, &u.MemMi, &u.StorageGi, &u.EnvCount)
-	return u, err
-}
-
-func usageByUserQ(ctx context.Context, q quotaQueryer, unitID, userID int64) (models.Usage, error) {
-	var u models.Usage
-	err := q.QueryRow(ctx, `SELECT
-		COALESCE(sum(cpu_milli) FILTER (WHERE desired_state='running'),0),
-		COALESCE(sum(mem_mi) FILTER (WHERE desired_state='running'),0),
-		COALESCE(sum(storage_gi),0) + COALESCE((SELECT sum(size_gi) FROM shared_storages WHERE unit_id=$1 AND user_id=$2 AND scope='personal'),0),
-		count(*)
-		FROM environments WHERE unit_id=$1 AND user_id=$2`, unitID, userID).Scan(&u.CPUMilli, &u.MemMi, &u.StorageGi, &u.EnvCount)
-	return u, err
-}
-
-func sumMemberStorageQ(ctx context.Context, q quotaQueryer, unitID, excludeUserID int64) (int64, error) {
-	var n int64
-	err := q.QueryRow(ctx, `SELECT COALESCE(sum(storage_gi),0) FROM memberships
-		WHERE unit_id=$1 AND ($2=0 OR user_id<>$2)`, unitID, excludeUserID).Scan(&n)
-	return n, err
-}
-
-func sumUnitSharedStorageQ(ctx context.Context, q quotaQueryer, unitID, excludeID int64) (int64, error) {
-	var n int64
-	err := q.QueryRow(ctx, `SELECT COALESCE(sum(size_gi),0) FROM shared_storages
-		WHERE unit_id=$1 AND scope='unit' AND ($2=0 OR id<>$2)`, unitID, excludeID).Scan(&n)
-	return n, err
-}
-
-func storageByUserExcludingEnvQ(ctx context.Context, q quotaQueryer, unitID, userID, excludeEnvID int64) (int64, error) {
-	var n int64
-	err := q.QueryRow(ctx, `SELECT
-		COALESCE((SELECT sum(storage_gi) FROM environments WHERE unit_id=$1 AND user_id=$2 AND ($3=0 OR id<>$3)),0)
-		+ COALESCE((SELECT sum(size_gi) FROM shared_storages WHERE unit_id=$1 AND user_id=$2 AND scope='personal'),0)`,
-		unitID, userID, excludeEnvID).Scan(&n)
-	return n, err
-}
-
-func storageByUnitExcludingEnvQ(ctx context.Context, q quotaQueryer, unitID, excludeEnvID int64) (int64, error) {
-	var n int64
-	err := q.QueryRow(ctx, `SELECT
-		COALESCE((SELECT sum(storage_gi) FROM environments WHERE unit_id=$1 AND ($2=0 OR id<>$2)),0)
-		+ COALESCE((SELECT sum(size_gi) FROM shared_storages WHERE unit_id=$1),0)`,
-		unitID, excludeEnvID).Scan(&n)
-	return n, err
-}
-
-func runningUsageByUserExcludingEnvQ(ctx context.Context, q quotaQueryer, unitID, userID, excludeEnvID int64) (int64, int64, error) {
-	var cpu, mem int64
-	err := q.QueryRow(ctx, `SELECT
-		COALESCE(sum(cpu_milli) FILTER (WHERE desired_state='running'),0),
-		COALESCE(sum(mem_mi) FILTER (WHERE desired_state='running'),0)
-		FROM environments WHERE unit_id=$1 AND user_id=$2 AND id<>$3`,
-		unitID, userID, excludeEnvID).Scan(&cpu, &mem)
-	return cpu, mem, err
-}
-
-func runningUsageByUnitExcludingEnvQ(ctx context.Context, q quotaQueryer, unitID, excludeEnvID int64) (int64, int64, error) {
-	var cpu, mem int64
-	err := q.QueryRow(ctx, `SELECT
-		COALESCE(sum(cpu_milli) FILTER (WHERE desired_state='running'),0),
-		COALESCE(sum(mem_mi) FILTER (WHERE desired_state='running'),0)
-		FROM environments WHERE unit_id=$1 AND id<>$2`,
-		unitID, excludeEnvID).Scan(&cpu, &mem)
-	return cpu, mem, err
-}
-
-// userLimitsQ 返回成员的实际可用配额；未配置个人配额时仅平台管理员可回退到团队上限。
-func userLimitsQ(ctx context.Context, q quotaQueryer, unitID, userID int64, unit unitQuota) (cpu, mem, storage int64, err error) {
-	var mCPU, mMem, mStorage int64
-	var ownerAdmin bool
-	if err = q.QueryRow(ctx, `SELECT is_platform_admin FROM users WHERE id=$1`, userID).Scan(&ownerAdmin); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return 0, 0, 0, quotaErr("用户不存在")
-		}
+	if err != nil {
 		return 0, 0, 0, err
 	}
-	err = q.QueryRow(ctx, `SELECT cpu_milli,mem_mi,storage_gi FROM memberships WHERE unit_id=$1 AND user_id=$2`, unitID, userID).
-		Scan(&mCPU, &mMem, &mStorage)
-	if err == nil && (mCPU > 0 || mMem > 0 || mStorage > 0) {
-		return mCPU, mMem, mStorage, nil
-	}
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return 0, 0, 0, err
-	}
-	if ownerAdmin {
-		return unit.CPUMilli, unit.MemMi, unit.StorageGi, nil
-	}
-	return 0, 0, 0, quotaErr("团队管理员尚未为该用户分配资源上限")
+	return cpu, mem, storage, nil
 }
 
-func validateSharedStorageForEnvTx(ctx context.Context, tx pgx.Tx, storageID, unitID, userID int64) error {
+func validateSharedStorageForEnvTx(ctx context.Context, tx pgx.Tx, storageID, userID int64) error {
 	if storageID <= 0 {
 		return nil
 	}
-	var stUnit, stUser int64
+	var stUser int64
 	var scope string
-	err := tx.QueryRow(ctx, `SELECT unit_id,user_id,scope FROM shared_storages WHERE id=$1 FOR SHARE`, storageID).Scan(&stUnit, &stUser, &scope)
+	err := tx.QueryRow(ctx, `SELECT user_id,scope FROM shared_storages WHERE id=$1 FOR SHARE`, storageID).Scan(&stUser, &scope)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return quotaErr("共享存储不存在或已被删除")
 	}
 	if err != nil {
 		return err
 	}
-	if stUnit != unitID {
-		return quotaErr("共享存储不存在或不属于本团队")
-	}
-	if scope != "unit" && stUser != userID {
+	if scope != "public" && stUser != userID {
 		return quotaErr("共享存储不存在或不属于您")
 	}
 	return nil
@@ -343,16 +207,6 @@ func (d *DB) AcquireEnvironmentOperation(ctx context.Context, envID int64, op st
 		return "", err
 	}
 	defer tx.Rollback(ctx)
-	var unitID int64
-	if err := tx.QueryRow(ctx, `SELECT unit_id FROM environments WHERE id=$1`, envID).Scan(&unitID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return "", ErrNotFound
-		}
-		return "", err
-	}
-	if _, err := lockUnitQuota(ctx, tx, unitID); err != nil {
-		return "", err
-	}
 	var currentOp, currentToken string
 	var startedAt *time.Time
 	if err := tx.QueryRow(ctx, `SELECT operation,operation_token,operation_started_at FROM environments WHERE id=$1 FOR UPDATE`, envID).
@@ -390,16 +244,6 @@ func (d *DB) ReleaseEnvironmentOperation(ctx context.Context, envID int64, token
 		return err
 	}
 	defer tx.Rollback(ctx)
-	var unitID int64
-	if err := tx.QueryRow(ctx, `SELECT unit_id FROM environments WHERE id=$1`, envID).Scan(&unitID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		return err
-	}
-	if _, err := lockUnitQuota(ctx, tx, unitID); err != nil {
-		return err
-	}
 	if _, err := tx.Exec(ctx, `UPDATE environments SET operation='',operation_token='',operation_started_at=NULL,updated_at=now()
 		WHERE id=$1 AND operation_token=$2`, envID, token); err != nil {
 		return err
@@ -414,49 +258,38 @@ func (d *DB) ReserveEnvironment(ctx context.Context, e *models.Environment) (*mo
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	unit, err := lockUnitQuota(ctx, tx, e.UnitID)
+	if err := lockQuotaTx(ctx, tx); err != nil {
+		return nil, err
+	}
+	limitCPU, limitMem, limitStorage, err := userLimitsQ(ctx, tx, e.UserID)
 	if err != nil {
 		return nil, err
 	}
-	if unit.Disabled {
-		return nil, quotaErr("该团队已被禁用")
-	}
-	limitCPU, limitMem, limitStorage, err := userLimitsQ(ctx, tx, e.UnitID, e.UserID, unit)
-	if err != nil {
-		return nil, err
-	}
-	if e.CPUMilli > unit.CPUMilli || e.MemMi > unit.MemMi {
-		return nil, quotaErr("单环境规格不能超过团队的资源上限")
+	if limitCPU <= 0 && limitMem <= 0 && limitStorage <= 0 {
+		return nil, quotaErr("管理员尚未为您分配资源上限")
 	}
 	if e.CPUMilli > limitCPU || e.MemMi > limitMem {
 		return nil, quotaErr("单个环境的 CPU / 内存不能超过您的个人资源上限")
 	}
 	if e.RootPV && e.StorageGi > 0 {
-		otherUser, err := storageByUserExcludingEnvQ(ctx, tx, e.UnitID, e.UserID, 0)
+		otherUser, err := storageByUserExcludingEnvQ(ctx, tx, e.UserID, 0)
 		if err != nil {
 			return nil, err
 		}
 		if otherUser+e.StorageGi > limitStorage {
 			return nil, quotaErr("全部环境的存储总量将超出您的个人存储上限")
 		}
-		otherUnit, err := storageByUnitExcludingEnvQ(ctx, tx, e.UnitID, 0)
-		if err != nil {
-			return nil, err
-		}
-		if otherUnit+e.StorageGi > unit.StorageGi {
-			return nil, quotaErr("团队全部环境的存储总量将超出团队存储上限，请联系平台管理员")
-		}
 	}
-	if err := validateSharedStorageForEnvTx(ctx, tx, e.SharedStorageID, e.UnitID, e.UserID); err != nil {
+	if err := validateSharedStorageForEnvTx(ctx, tx, e.SharedStorageID, e.UserID); err != nil {
 		return nil, err
 	}
 	env, err := scanEnv(tx.QueryRow(ctx, `INSERT INTO environments
-		(name,unit_id,user_id,template_id,namespace,pod_name,pvc_name,ssh_service,vnc_service,coder_service,jupyter_service,image,image_display,image_pinned,custom_image_id,
+		(name,user_id,template_id,namespace,pod_name,pvc_name,ssh_service,vnc_service,coder_service,jupyter_service,image,image_display,image_pinned,custom_image_id,
 		cpu_milli,mem_mi,storage_gi,rootpv,graphical,coder_enabled,jupyter_enabled,shm_enabled,shm_mi,ssh_port,vnc_port,coder_port,jupyter_port,ssh_user,ssh_password_enc,vnc_password_enc,coder_password_enc,jupyter_password_enc,desired_state,status,status_message,template_graphical,template_coder_enabled,template_jupyter_enabled,
 		shared_storage_id,shared_pvc_name,shared_mount_path,shared_read_only)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42)
 		RETURNING `+envCols,
-		e.Name, e.UnitID, e.UserID, e.TemplateID, e.Namespace, e.PodName, e.PVCName, e.SSHService, e.VNCService, e.CoderService, e.JupyterService, e.Image, e.ImageDisplay, e.ImagePinned, e.CustomImageID,
+		e.Name, e.UserID, e.TemplateID, e.Namespace, e.PodName, e.PVCName, e.SSHService, e.VNCService, e.CoderService, e.JupyterService, e.Image, e.ImageDisplay, e.ImagePinned, e.CustomImageID,
 		e.CPUMilli, e.MemMi, e.StorageGi, e.RootPV, e.Graphical, e.CoderEnabled, e.JupyterEnabled, e.ShmEnabled, e.ShmMi, e.SSHPort, e.VNCPort, e.CoderPort, e.JupyterPort,
 		e.SSHUser, e.SSHPasswordEnc, e.VNCPasswordEnc, e.CoderPasswordEnc, e.JupyterPasswordEnc, e.DesiredState, e.Status, e.StatusMessage,
 		e.TemplateGraphical, e.TemplateCoder, e.TemplateJupyter,
@@ -480,15 +313,7 @@ func (d *DB) ReserveEnvironmentStart(ctx context.Context, envID int64) (*models.
 		return nil, false, err
 	}
 	defer tx.Rollback(ctx)
-	var unitID int64
-	if err := tx.QueryRow(ctx, `SELECT unit_id FROM environments WHERE id=$1`, envID).Scan(&unitID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, false, ErrNotFound
-		}
-		return nil, false, err
-	}
-	unit, err := lockUnitQuota(ctx, tx, unitID)
-	if err != nil {
+	if err := lockQuotaTx(ctx, tx); err != nil {
 		return nil, false, err
 	}
 	env, err := scanEnv(tx.QueryRow(ctx, `SELECT `+envCols+` FROM environments WHERE id=$1 FOR UPDATE`, envID))
@@ -500,29 +325,19 @@ func (d *DB) ReserveEnvironmentStart(ctx context.Context, envID int64) (*models.
 		loaded, loadErr := d.GetEnvironment(ctx, envID)
 		return loaded, false, loadErr
 	}
-	if unit.Disabled {
-		return nil, false, quotaErr("该团队已被禁用")
-	}
-	limitCPU, limitMem, _, err := userLimitsQ(ctx, tx, env.UnitID, env.UserID, unit)
+	limitCPU, limitMem, _, err := userLimitsQ(ctx, tx, env.UserID)
 	if err != nil {
 		return nil, false, err
 	}
 	if env.CPUMilli > limitCPU || env.MemMi > limitMem {
-		return nil, false, quotaErr("该环境的 CPU / 内存已超过所属用户的个人资源上限，请联系团队管理员调整")
+		return nil, false, quotaErr("该环境的 CPU / 内存已超过所属用户的个人资源上限，请联系管理员调整")
 	}
-	userCPU, userMem, err := runningUsageByUserExcludingEnvQ(ctx, tx, env.UnitID, env.UserID, env.ID)
+	userCPU, userMem, err := runningUsageByUserExcludingEnvQ(ctx, tx, env.UserID, env.ID)
 	if err != nil {
 		return nil, false, err
 	}
 	if userCPU+env.CPUMilli > limitCPU || userMem+env.MemMi > limitMem {
 		return nil, false, quotaErr("运行中的 CPU / 内存将超出该用户的个人资源上限，请先停止该用户的其他环境")
-	}
-	unitCPU, unitMem, err := runningUsageByUnitExcludingEnvQ(ctx, tx, env.UnitID, env.ID)
-	if err != nil {
-		return nil, false, err
-	}
-	if unitCPU+env.CPUMilli > unit.CPUMilli || unitMem+env.MemMi > unit.MemMi {
-		return nil, false, quotaErr("运行中的 CPU / 内存将超出团队的资源上限，请联系团队系统管理员，停止其他环境")
 	}
 	if _, err := tx.Exec(ctx, `UPDATE environments SET desired_state='running',updated_at=now() WHERE id=$1`, env.ID); err != nil {
 		return nil, false, err
@@ -541,13 +356,6 @@ func (d *DB) ConfirmEnvironmentStarted(ctx context.Context, envID int64, token, 
 		return err
 	}
 	defer tx.Rollback(ctx)
-	var unitID int64
-	if err := tx.QueryRow(ctx, `SELECT unit_id FROM environments WHERE id=$1`, envID).Scan(&unitID); err != nil {
-		return err
-	}
-	if _, err := lockUnitQuota(ctx, tx, unitID); err != nil {
-		return err
-	}
 	tag, err := tx.Exec(ctx, `UPDATE environments SET desired_state='running',status='starting',status_message=$2,updated_at=now()
 		WHERE id=$1 AND operation_token=$3`, envID, message, token)
 	if err != nil {
@@ -566,16 +374,6 @@ func (d *DB) RollbackEnvironmentStart(ctx context.Context, envID int64, token st
 		return err
 	}
 	defer tx.Rollback(ctx)
-	var unitID int64
-	if err := tx.QueryRow(ctx, `SELECT unit_id FROM environments WHERE id=$1`, envID).Scan(&unitID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		return err
-	}
-	if _, err := lockUnitQuota(ctx, tx, unitID); err != nil {
-		return err
-	}
 	if _, err := tx.Exec(ctx, `UPDATE environments SET desired_state='stopped',updated_at=now()
 		WHERE id=$1 AND operation_token=$2 AND desired_state='running' AND status NOT IN ('starting','running')`,
 		envID, token); err != nil {
@@ -591,13 +389,6 @@ func (d *DB) ReleaseEnvironmentCompute(ctx context.Context, envID int64) error {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	var unitID int64
-	if err := tx.QueryRow(ctx, `SELECT unit_id FROM environments WHERE id=$1`, envID).Scan(&unitID); err != nil {
-		return err
-	}
-	if _, err := lockUnitQuota(ctx, tx, unitID); err != nil {
-		return err
-	}
 	if _, err := tx.Exec(ctx, `UPDATE environments SET desired_state='stopped',updated_at=now() WHERE id=$1`, envID); err != nil {
 		return err
 	}
@@ -611,13 +402,6 @@ func (d *DB) MarkEnvironmentStopped(ctx context.Context, envID int64, token, sta
 		return err
 	}
 	defer tx.Rollback(ctx)
-	var unitID int64
-	if err := tx.QueryRow(ctx, `SELECT unit_id FROM environments WHERE id=$1`, envID).Scan(&unitID); err != nil {
-		return err
-	}
-	if _, err := lockUnitQuota(ctx, tx, unitID); err != nil {
-		return err
-	}
 	tag, err := tx.Exec(ctx, `UPDATE environments SET desired_state='stopped',status='stopped',status_message=$2,updated_at=now()
 		WHERE id=$1 AND operation_token=$3`, envID, statusMessage, token)
 	if err != nil {
@@ -636,16 +420,6 @@ func (d *DB) DeleteEnvironmentReserved(ctx context.Context, envID int64) error {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	var unitID int64
-	if err := tx.QueryRow(ctx, `SELECT unit_id FROM environments WHERE id=$1`, envID).Scan(&unitID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		return err
-	}
-	if _, err := lockUnitQuota(ctx, tx, unitID); err != nil {
-		return err
-	}
 	if _, err := tx.Exec(ctx, `DELETE FROM environments WHERE id=$1`, envID); err != nil {
 		return err
 	}
@@ -659,16 +433,6 @@ func (d *DB) DeleteEnvironmentReservedByToken(ctx context.Context, envID int64, 
 		return err
 	}
 	defer tx.Rollback(ctx)
-	var unitID int64
-	if err := tx.QueryRow(ctx, `SELECT unit_id FROM environments WHERE id=$1`, envID).Scan(&unitID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		return err
-	}
-	if _, err := lockUnitQuota(ctx, tx, unitID); err != nil {
-		return err
-	}
 	tag, err := tx.Exec(ctx, `DELETE FROM environments WHERE id=$1 AND operation_token=$2`, envID, token)
 	if err != nil {
 		return err
@@ -689,19 +453,8 @@ func (d *DB) UpdateEnvironmentConfigReserved(ctx context.Context, id int64, name
 		return err
 	}
 	defer tx.Rollback(ctx)
-	var unitID int64
-	if err := tx.QueryRow(ctx, `SELECT unit_id FROM environments WHERE id=$1`, id).Scan(&unitID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		}
+	if err := lockQuotaTx(ctx, tx); err != nil {
 		return err
-	}
-	unit, err := lockUnitQuota(ctx, tx, unitID)
-	if err != nil {
-		return err
-	}
-	if unit.Disabled {
-		return quotaErr("该团队已被禁用")
 	}
 	old, err := scanEnv(tx.QueryRow(ctx, `SELECT `+envCols+` FROM environments WHERE id=$1 FOR UPDATE`, id))
 	if err != nil {
@@ -710,7 +463,7 @@ func (d *DB) UpdateEnvironmentConfigReserved(ctx context.Context, id int64, name
 	if old.DesiredState != "stopped" {
 		return quotaErr("只能在环境停止后编辑")
 	}
-	limitCPU, limitMem, limitStorage, err := userLimitsQ(ctx, tx, old.UnitID, old.UserID, unit)
+	limitCPU, limitMem, limitStorage, err := userLimitsQ(ctx, tx, old.UserID)
 	if err != nil {
 		return err
 	}
@@ -721,22 +474,15 @@ func (d *DB) UpdateEnvironmentConfigReserved(ctx context.Context, id int64, name
 		if storage < old.StorageGi {
 			return quotaErr("存储只能增加，不能减少")
 		}
-		otherUser, err := storageByUserExcludingEnvQ(ctx, tx, old.UnitID, old.UserID, id)
+		otherUser, err := storageByUserExcludingEnvQ(ctx, tx, old.UserID, id)
 		if err != nil {
 			return err
 		}
 		if otherUser+storage > limitStorage {
 			return quotaErr("全部环境的存储总量将超出所属用户的个人存储上限")
 		}
-		otherUnit, err := storageByUnitExcludingEnvQ(ctx, tx, old.UnitID, id)
-		if err != nil {
-			return err
-		}
-		if otherUnit+storage > unit.StorageGi {
-			return quotaErr("团队全部环境的存储总量将超出团队存储上限")
-		}
 	}
-	if err := validateSharedStorageForEnvTx(ctx, tx, sharedStorageID, old.UnitID, old.UserID); err != nil {
+	if err := validateSharedStorageForEnvTx(ctx, tx, sharedStorageID, old.UserID); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE environments SET
@@ -763,13 +509,6 @@ func (d *DB) RollbackEnvironmentStorage(ctx context.Context, envID, oldStorage, 
 		return err
 	}
 	defer tx.Rollback(ctx)
-	var unitID int64
-	if err := tx.QueryRow(ctx, `SELECT unit_id FROM environments WHERE id=$1`, envID).Scan(&unitID); err != nil {
-		return err
-	}
-	if _, err := lockUnitQuota(ctx, tx, unitID); err != nil {
-		return err
-	}
 	if _, err := tx.Exec(ctx, `UPDATE environments SET storage_gi=$2,updated_at=now() WHERE id=$1 AND storage_gi=$3`, envID, oldStorage, newStorage); err != nil {
 		return err
 	}
@@ -783,64 +522,48 @@ func (d *DB) ReserveSharedStorage(ctx context.Context, s *models.SharedStorage) 
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	unit, err := lockUnitQuota(ctx, tx, s.UnitID)
+	limits, err := lockPlatformLimitsTx(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
-	if unit.Disabled {
-		return nil, quotaErr("该团队已被禁用")
+	if s.Scope == "" {
+		s.Scope = "personal"
 	}
-	if s.Scope == "unit" {
-		var role string
-		if err := tx.QueryRow(ctx, `SELECT role FROM memberships WHERE unit_id=$1 AND user_id=$2`, s.UnitID, s.UserID).Scan(&role); err != nil {
+	switch s.Scope {
+	case "public":
+		var usersStorage, publicOther int64
+		if err := tx.QueryRow(ctx, `SELECT
+			COALESCE((SELECT SUM(storage_gi) FROM users),0),
+			COALESCE((SELECT SUM(size_gi) FROM shared_storages WHERE scope='public'),0)`).Scan(&usersStorage, &publicOther); err != nil {
+			return nil, err
+		}
+		if usersStorage+publicOther+s.SizeGi > limits.StorageGi {
+			return nil, quotaErr("公共共享存储容量将超出平台存储上限")
+		}
+	case "personal":
+		var quota int64
+		if err := tx.QueryRow(ctx, `SELECT storage_gi FROM users WHERE id=$1 FOR UPDATE`, s.UserID).Scan(&quota); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				return nil, quotaErr("需要团队管理员权限")
+				return nil, quotaErr("用户不存在")
 			}
 			return nil, err
 		}
-		if role != "unit_admin" {
-			return nil, quotaErr("需要团队管理员权限")
+		if quota <= 0 {
+			return nil, quotaErr("管理员尚未为您分配存储额度")
 		}
-		allocated, err := sumMemberStorageQ(ctx, tx, s.UnitID, 0)
+		userUsage, err := usageByUserQ(ctx, tx, s.UserID)
 		if err != nil {
 			return nil, err
 		}
-		unitShared, err := sumUnitSharedStorageQ(ctx, tx, s.UnitID, 0)
-		if err != nil {
-			return nil, err
-		}
-		if allocated+unitShared+s.SizeGi > unit.StorageGi {
-			return nil, quotaErr("共享存储容量将超出团队可用存储配额（存储配额不可超分）")
-		}
-	} else {
-		var memberStorage int64
-		if err := tx.QueryRow(ctx, `SELECT storage_gi FROM memberships WHERE unit_id=$1 AND user_id=$2`, s.UnitID, s.UserID).Scan(&memberStorage); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return nil, quotaErr("您尚未加入任何团队，请联系管理员")
-			}
-			return nil, err
-		}
-		if memberStorage <= 0 {
-			return nil, quotaErr("团队管理员尚未为您分配存储额度")
-		}
-		userUsage, err := usageByUserQ(ctx, tx, s.UnitID, s.UserID)
-		if err != nil {
-			return nil, err
-		}
-		if userUsage.StorageGi+s.SizeGi > memberStorage {
+		if userUsage.StorageGi+s.SizeGi > quota {
 			return nil, quotaErr("共享存储容量将超出您的个人存储上限")
 		}
-		unitUsage, err := usageByUnitQ(ctx, tx, s.UnitID)
-		if err != nil {
-			return nil, err
-		}
-		if unitUsage.StorageGi+s.SizeGi > unit.StorageGi {
-			return nil, quotaErr("共享存储容量将超出团队存储上限，请联系平台管理员")
-		}
+	default:
+		return nil, quotaErr("不支持的共享存储类型")
 	}
-	rec, err := scanSharedStorage(tx.QueryRow(ctx, `INSERT INTO shared_storages (user_id,unit_id,name,pvc_name,namespace,size_gi,scope)
-		VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING `+sharedStorageCols,
-		s.UserID, s.UnitID, s.Name, s.PVCName, s.Namespace, s.SizeGi, s.Scope))
+	rec, err := scanSharedStorage(tx.QueryRow(ctx, `INSERT INTO shared_storages (user_id,name,pvc_name,namespace,size_gi,scope)
+		VALUES ($1,$2,$3,$4,$5,$6) RETURNING `+sharedStorageCols,
+		s.UserID, s.Name, s.PVCName, s.Namespace, s.SizeGi, s.Scope))
 	if err != nil {
 		return nil, err
 	}
@@ -857,19 +580,9 @@ func (d *DB) ReserveSharedStorageSize(ctx context.Context, id, newSize int64) (*
 		return nil, 0, err
 	}
 	defer tx.Rollback(ctx)
-	var unitID int64
-	if err := tx.QueryRow(ctx, `SELECT unit_id FROM shared_storages WHERE id=$1`, id).Scan(&unitID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, 0, ErrNotFound
-		}
-		return nil, 0, err
-	}
-	unit, err := lockUnitQuota(ctx, tx, unitID)
+	limits, err := lockPlatformLimitsTx(ctx, tx)
 	if err != nil {
 		return nil, 0, err
-	}
-	if unit.Disabled {
-		return nil, 0, quotaErr("该团队已被禁用")
 	}
 	rec, err := scanSharedStorage(tx.QueryRow(ctx, `SELECT `+sharedStorageCols+` FROM shared_storages WHERE id=$1 FOR UPDATE`, id))
 	if err != nil {
@@ -879,41 +592,34 @@ func (d *DB) ReserveSharedStorageSize(ctx context.Context, id, newSize int64) (*
 		return nil, 0, quotaErr("共享存储只能扩容，不能缩小或保持不变")
 	}
 	oldSize := rec.SizeGi
-	delta := newSize - rec.SizeGi
-	if rec.Scope == "unit" {
-		allocated, err := sumMemberStorageQ(ctx, tx, rec.UnitID, 0)
-		if err != nil {
+	switch rec.Scope {
+	case "public":
+		var usersStorage, publicOther int64
+		if err := tx.QueryRow(ctx, `SELECT
+			COALESCE((SELECT SUM(storage_gi) FROM users),0),
+			COALESCE((SELECT SUM(size_gi) FROM shared_storages WHERE scope='public' AND id<>$1),0)`, id).Scan(&usersStorage, &publicOther); err != nil {
 			return nil, 0, err
 		}
-		unitShared, err := sumUnitSharedStorageQ(ctx, tx, rec.UnitID, rec.ID)
-		if err != nil {
-			return nil, 0, err
+		if usersStorage+publicOther+newSize > limits.StorageGi {
+			return nil, 0, quotaErr("扩容后将超出平台存储上限")
 		}
-		if allocated+unitShared+newSize > unit.StorageGi {
-			return nil, 0, quotaErr("扩容后将超出团队可用存储配额（存储配额不可超分）")
-		}
-	} else {
-		var memberStorage int64
-		if err := tx.QueryRow(ctx, `SELECT storage_gi FROM memberships WHERE unit_id=$1 AND user_id=$2`, rec.UnitID, rec.UserID).Scan(&memberStorage); err != nil {
+	case "personal":
+		var quota int64
+		if err := tx.QueryRow(ctx, `SELECT storage_gi FROM users WHERE id=$1 FOR UPDATE`, rec.UserID).Scan(&quota); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				return nil, 0, quotaErr("您不属于该共享存储所属团队")
+				return nil, 0, quotaErr("用户不存在")
 			}
 			return nil, 0, err
 		}
-		userUsage, err := usageByUserQ(ctx, tx, rec.UnitID, rec.UserID)
+		usage, err := usageByUserQ(ctx, tx, rec.UserID)
 		if err != nil {
 			return nil, 0, err
 		}
-		if userUsage.StorageGi+delta > memberStorage {
+		if usage.StorageGi-rec.SizeGi+newSize > quota {
 			return nil, 0, quotaErr("扩容后将超出您的个人存储上限")
 		}
-		unitUsage, err := usageByUnitQ(ctx, tx, rec.UnitID)
-		if err != nil {
-			return nil, 0, err
-		}
-		if unitUsage.StorageGi+delta > unit.StorageGi {
-			return nil, 0, quotaErr("扩容后将超出团队存储上限，请联系平台管理员")
-		}
+	default:
+		return nil, 0, quotaErr("不支持的共享存储类型")
 	}
 	if _, err := tx.Exec(ctx, `UPDATE shared_storages SET size_gi=$2 WHERE id=$1`, id, newSize); err != nil {
 		return nil, 0, err
@@ -932,16 +638,6 @@ func (d *DB) ReserveEnvPort(ctx context.Context, envID int64, containerPort int3
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	var unitID int64
-	if err := tx.QueryRow(ctx, `SELECT unit_id FROM environments WHERE id=$1`, envID).Scan(&unitID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, ErrNotFound
-		}
-		return nil, err
-	}
-	if _, err := lockUnitQuota(ctx, tx, unitID); err != nil {
-		return nil, err
-	}
 	var locked int64
 	if err := tx.QueryRow(ctx, `SELECT id FROM environments WHERE id=$1 FOR UPDATE`, envID).Scan(&locked); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -982,16 +678,6 @@ func (d *DB) DeleteEnvPortReserved(ctx context.Context, envID, id int64) error {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	var unitID int64
-	if err := tx.QueryRow(ctx, `SELECT unit_id FROM environments WHERE id=$1`, envID).Scan(&unitID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		return err
-	}
-	if _, err := lockUnitQuota(ctx, tx, unitID); err != nil {
-		return err
-	}
 	if _, err := tx.Exec(ctx, `DELETE FROM env_ports WHERE env_id=$1 AND id=$2`, envID, id); err != nil {
 		return err
 	}
@@ -999,7 +685,46 @@ func (d *DB) DeleteEnvPortReserved(ctx context.Context, envID, id int64) error {
 }
 
 // UpdateUserAndRolesReserved 锁定用户涉及的团队后同步平台角色变更，防并发降级导致团队无管理员。
-func (d *DB) UpdateUserAndRolesReserved(ctx context.Context, id int64, displayName, email string, isAdmin, disabled bool, password, role string, syncRole bool) error {
+func (d *DB) ReserveCreateUser(ctx context.Context, username, password, displayName, email string, isAdmin bool, cpu, mem, storage int64) (*models.User, error) {
+	if cpu < 0 || mem < 0 || storage < 0 {
+		return nil, quotaErr("资源配额不能为负数")
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return nil, err
+	}
+	tx, err := d.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	limits, err := lockPlatformLimitsTx(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	allocCPU, allocMem, allocStorage, err := platformAllocatedQ(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if allocCPU+cpu > limits.CPUMilli || allocMem+mem > limits.MemMi || allocStorage+storage > limits.StorageGi {
+		return nil, quotaErr("用户配额总量将超出平台总资源上限")
+	}
+	var id int64
+	if err := tx.QueryRow(ctx, `INSERT INTO users (username,password_hash,display_name,email,is_platform_admin,cpu_milli,mem_mi,storage_gi)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+		username, string(hash), displayName, email, isAdmin, cpu, mem, storage).Scan(&id); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return d.GetUserByID(ctx, id)
+}
+
+func (d *DB) ReserveUpdateUser(ctx context.Context, id int64, displayName, email string, isAdmin, disabled bool, password string, cpu, mem, storage int64) error {
+	if cpu < 0 || mem < 0 || storage < 0 {
+		return quotaErr("资源配额不能为负数")
+	}
 	var pw any
 	if password != "" {
 		hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
@@ -1013,123 +738,89 @@ func (d *DB) UpdateUserAndRolesReserved(ctx context.Context, id int64, displayNa
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if syncRole && role != "unit_admin" {
-		rows, err := tx.Query(ctx, `SELECT m.unit_id, m.role, un.name FROM memberships m JOIN units un ON un.id=m.unit_id WHERE m.user_id=$1 ORDER BY m.unit_id`, id)
-		if err != nil {
+	limits, err := lockPlatformLimitsTx(ctx, tx)
+	if err != nil {
+		return err
+	}
+	var oldCPU, oldMem, oldStorage int64
+	var oldAdmin bool
+	if err := tx.QueryRow(ctx, `SELECT cpu_milli,mem_mi,storage_gi,is_platform_admin FROM users WHERE id=$1 FOR UPDATE`, id).
+		Scan(&oldCPU, &oldMem, &oldStorage, &oldAdmin); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if oldAdmin && (!isAdmin || disabled) {
+		var admins int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM users WHERE is_platform_admin AND NOT disabled AND id<>$1`, id).Scan(&admins); err != nil {
 			return err
 		}
-		type ms struct {
-			unitID int64
-			role   string
-			name   string
+		if admins == 0 {
+			return conflictErr("平台至少需要保留一名系统管理员")
 		}
-		var list []ms
-		for rows.Next() {
-			var x ms
-			if err := rows.Scan(&x.unitID, &x.role, &x.name); err != nil {
-				rows.Close()
-				return err
-			}
-			list = append(list, x)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		for _, x := range list {
-			if _, err := lockUnitQuota(ctx, tx, x.unitID); err != nil {
-				return err
-			}
-		}
-		for _, x := range list {
-			if x.role != "unit_admin" {
-				continue
-			}
-			var admins int
-			if err := tx.QueryRow(ctx, `SELECT count(*) FROM memberships WHERE unit_id=$1 AND role='unit_admin'`, x.unitID).Scan(&admins); err != nil {
-				return err
-			}
-			if admins <= 1 {
-				return quotaErr(fmt.Sprintf("团队「%s」至少需要保留一名团队管理员", x.name))
-			}
-		}
+	}
+	usage, err := usageByUserQ(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	if cpu < usage.CPUMilli || mem < usage.MemMi || storage < usage.StorageGi {
+		return quotaErr(fmt.Sprintf("资源配额不能低于当前已用量（CPU 运行中 %d m / 内存 %d Mi / 存储 %d Gi）", usage.CPUMilli, usage.MemMi, usage.StorageGi))
+	}
+	allocCPU, allocMem, allocStorage, err := platformAllocatedQ(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if allocCPU-oldCPU+cpu > limits.CPUMilli || allocMem-oldMem+mem > limits.MemMi || allocStorage-oldStorage+storage > limits.StorageGi {
+		return quotaErr("用户配额总量将超出平台总资源上限")
 	}
 	if _, err := tx.Exec(ctx, `UPDATE users SET
 		display_name=$2, email=$3, is_platform_admin=$4, disabled=$5,
-		password_hash=COALESCE($6, password_hash) WHERE id=$1`,
-		id, displayName, email, isAdmin, disabled, pw); err != nil {
+		cpu_milli=$6, mem_mi=$7, storage_gi=$8,
+		password_hash=COALESCE($9, password_hash) WHERE id=$1`,
+		id, displayName, email, isAdmin, disabled, cpu, mem, storage, pw); err != nil {
 		return err
-	}
-	if syncRole {
-		if _, err := tx.Exec(ctx, `UPDATE memberships SET role=$2 WHERE user_id=$1`, id, role); err != nil {
-			return err
-		}
 	}
 	return tx.Commit(ctx)
 }
 
-// DeleteUserReserved 锁定用户涉及的各级团队后重新校验并删除用户，释放成员配额。
 func (d *DB) DeleteUserReserved(ctx context.Context, id int64) error {
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	rows, err := tx.Query(ctx, `SELECT unit_id FROM memberships WHERE user_id=$1 ORDER BY unit_id`, id)
-	if err != nil {
+	if _, err := lockPlatformLimitsTx(ctx, tx); err != nil {
 		return err
 	}
-	var unitIDs []int64
-	for rows.Next() {
-		var uid int64
-		if err := rows.Scan(&uid); err != nil {
-			rows.Close()
+	var isAdmin bool
+	if err := tx.QueryRow(ctx, `SELECT is_platform_admin FROM users WHERE id=$1 FOR UPDATE`, id).Scan(&isAdmin); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if isAdmin {
+		var admins int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM users WHERE is_platform_admin AND NOT disabled AND id<>$1`, id).Scan(&admins); err != nil {
 			return err
 		}
-		unitIDs = append(unitIDs, uid)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for _, uid := range unitIDs {
-		if _, err := lockUnitQuota(ctx, tx, uid); err != nil {
-			return err
+		if admins == 0 {
+			return conflictErr("平台至少需要保留一名系统管理员")
 		}
 	}
-	var lastAdminUnit string
-	err = tx.QueryRow(ctx, `SELECT un.name
-		FROM memberships m JOIN units un ON un.id=m.unit_id
-		WHERE m.user_id=$1 AND m.role='unit_admin'
-		  AND (SELECT count(*) FROM memberships m2 WHERE m2.unit_id=m.unit_id AND m2.role='unit_admin') <= 1
-		ORDER BY m.unit_id LIMIT 1`, id).Scan(&lastAdminUnit)
-	if err == nil {
-		return conflictErr(fmt.Sprintf("该用户是团队「%s」唯一/最后一名团队管理员，请先为该团队设置其他团队管理员后再删除", lastAdminUnit))
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return err
-	}
-	var envCount, personalStorageCount, unitStorageCount int
+	var envCount, storageCount int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM environments WHERE user_id=$1`, id).Scan(&envCount); err != nil {
 		return err
 	}
 	if envCount > 0 {
-		return conflictErr(fmt.Sprintf("该用户仍有 %d 个科研环境，请先在「科研环境」中删除后再删除用户", envCount))
+		return conflictErr(fmt.Sprintf("该用户仍有 %d 个科研环境，请先删除后再删除用户", envCount))
 	}
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM shared_storages WHERE user_id=$1 AND scope='personal'`, id).Scan(&personalStorageCount); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM shared_storages WHERE user_id=$1`, id).Scan(&storageCount); err != nil {
 		return err
 	}
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM shared_storages WHERE user_id=$1 AND scope='unit'`, id).Scan(&unitStorageCount); err != nil {
-		return err
-	}
-	if personalStorageCount > 0 && unitStorageCount > 0 {
-		return conflictErr(fmt.Sprintf("该用户仍有个人共享存储 %d 个、团队共享存储 %d 个，请先全部删除后再删除用户", personalStorageCount, unitStorageCount))
-	}
-	if personalStorageCount > 0 {
-		return conflictErr(fmt.Sprintf("该用户仍有 %d 个个人共享存储，请先删除后再删除用户", personalStorageCount))
-	}
-	if unitStorageCount > 0 {
-		return conflictErr(fmt.Sprintf("该用户仍有 %d 个团队共享存储，请先处理后再删除用户", unitStorageCount))
+	if storageCount > 0 {
+		return conflictErr(fmt.Sprintf("该用户仍有 %d 个共享存储，请先删除后再删除用户", storageCount))
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM users WHERE id=$1`, id); err != nil {
 		return err
@@ -1137,281 +828,13 @@ func (d *DB) DeleteUserReserved(ctx context.Context, id int64) error {
 	return tx.Commit(ctx)
 }
 
-// RollbackSharedStorageSize 在 PVC 扩容失败时回滚共享存储容量预留。
 func (d *DB) RollbackSharedStorageSize(ctx context.Context, id, oldSize, newSize int64) error {
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	var unitID int64
-	if err := tx.QueryRow(ctx, `SELECT unit_id FROM shared_storages WHERE id=$1`, id).Scan(&unitID); err != nil {
-		return err
-	}
-	if _, err := lockUnitQuota(ctx, tx, unitID); err != nil {
-		return err
-	}
 	if _, err := tx.Exec(ctx, `UPDATE shared_storages SET size_gi=$2 WHERE id=$1 AND size_gi=$3`, id, oldSize, newSize); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
-}
-
-// ReserveCreateMember 在团队锁事务内校验成员配额并创建用户与成员关系。
-func (d *DB) ReserveCreateMember(ctx context.Context, unitID int64, username, password, displayName, email, role string, cpu, mem, storage int64) (*models.User, *models.Membership, error) {
-	tx, err := d.pool.Begin(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer tx.Rollback(ctx)
-	unit, err := lockUnitQuota(ctx, tx, unitID)
-	if err != nil {
-		return nil, nil, err
-	}
-	if unit.Disabled {
-		return nil, nil, quotaErr("该团队已被禁用")
-	}
-	if cpu > unit.CPUMilli || mem > unit.MemMi || storage > unit.StorageGi {
-		return nil, nil, quotaErr("成员资源上限不能超过团队资源上限")
-	}
-	allocated, err := sumMemberStorageQ(ctx, tx, unitID, 0)
-	if err != nil {
-		return nil, nil, err
-	}
-	unitShared, err := sumUnitSharedStorageQ(ctx, tx, unitID, 0)
-	if err != nil {
-		return nil, nil, err
-	}
-	if allocated+unitShared+storage > unit.StorageGi {
-		return nil, nil, quotaErr("成员存储配额合计将超出团队存储上限（存储配额不可超分）")
-	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-	if err != nil {
-		return nil, nil, err
-	}
-	user, err := scanUser(tx.QueryRow(ctx, `INSERT INTO users (username,password_hash,display_name,email,is_platform_admin)
-		VALUES ($1,$2,$3,$4,FALSE) RETURNING `+userCols, username, string(hash), displayName, email))
-	if err != nil {
-		return nil, nil, err
-	}
-	var m models.Membership
-	err = tx.QueryRow(ctx, `INSERT INTO memberships (unit_id,user_id,role,cpu_milli,mem_mi,storage_gi)
-		VALUES ($1,$2,$3,$4,$5,$6)
-		RETURNING id,unit_id,user_id,role,cpu_milli,mem_mi,storage_gi,created_at`,
-		unitID, user.ID, role, cpu, mem, storage).
-		Scan(&m.ID, &m.UnitID, &m.UserID, &m.Role, &m.CPUMilli, &m.MemMi, &m.StorageGi, &m.CreatedAt)
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, nil, err
-	}
-	m.Username = user.Username
-	m.DisplayName = user.DisplayName
-	return user, &m, nil
-}
-
-// ReserveUpdateMember 在团队锁事务内校验并更新成员配额/角色，同时更新密码与显示名称。
-func (d *DB) ReserveUpdateMember(ctx context.Context, unitID, userID int64, role string, cpu, mem, storage int64, password, displayName string) (*models.Membership, error) {
-	tx, err := d.pool.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback(ctx)
-	unit, err := lockUnitQuota(ctx, tx, unitID)
-	if err != nil {
-		return nil, err
-	}
-	if unit.Disabled {
-		return nil, quotaErr("该团队已被禁用")
-	}
-	if cpu > unit.CPUMilli || mem > unit.MemMi || storage > unit.StorageGi {
-		return nil, quotaErr("成员资源上限不能超过团队资源上限")
-	}
-	var m models.Membership
-	err = tx.QueryRow(ctx, `SELECT id,unit_id,user_id,role,cpu_milli,mem_mi,storage_gi,created_at
-		FROM memberships WHERE unit_id=$1 AND user_id=$2 FOR UPDATE`, unitID, userID).
-		Scan(&m.ID, &m.UnitID, &m.UserID, &m.Role, &m.CPUMilli, &m.MemMi, &m.StorageGi, &m.CreatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	allocated, err := sumMemberStorageQ(ctx, tx, unitID, userID)
-	if err != nil {
-		return nil, err
-	}
-	unitShared, err := sumUnitSharedStorageQ(ctx, tx, unitID, 0)
-	if err != nil {
-		return nil, err
-	}
-	if allocated+unitShared+storage > unit.StorageGi {
-		return nil, quotaErr("成员存储配额合计将超出团队存储上限（存储配额不可超分）")
-	}
-	usage, err := usageByUserQ(ctx, tx, unitID, userID)
-	if err != nil {
-		return nil, err
-	}
-	if cpu < usage.CPUMilli || mem < usage.MemMi || storage < usage.StorageGi {
-		return nil, quotaErr("新的用户上限不能低于该用户当前运行中的 CPU/内存用量及全部环境存储总量")
-	}
-	if m.Role == "unit_admin" && role != "unit_admin" {
-		var admins int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM memberships WHERE unit_id=$1 AND role='unit_admin'`, unitID).Scan(&admins); err != nil {
-			return nil, err
-		}
-		if admins <= 1 {
-			return nil, quotaErr("团队至少需要保留一名团队管理员")
-		}
-	}
-	if password != "" {
-		hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE users SET password_hash=$2 WHERE id=$1`, userID, string(hash)); err != nil {
-			return nil, err
-		}
-	}
-	if displayName != "" {
-		if _, err := tx.Exec(ctx, `UPDATE users SET display_name=$2 WHERE id=$1`, userID, displayName); err != nil {
-			return nil, err
-		}
-	}
-	err = tx.QueryRow(ctx, `UPDATE memberships SET role=$3,cpu_milli=$4,mem_mi=$5,storage_gi=$6
-		WHERE unit_id=$1 AND user_id=$2
-		RETURNING id,unit_id,user_id,role,cpu_milli,mem_mi,storage_gi,created_at`,
-		unitID, userID, role, cpu, mem, storage).
-		Scan(&m.ID, &m.UnitID, &m.UserID, &m.Role, &m.CPUMilli, &m.MemMi, &m.StorageGi, &m.CreatedAt)
-	if err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, err
-	}
-	return &m, nil
-}
-
-// ReserveUpdateUnitLimits 在团队锁事务内校验配额并预留新的团队上限；返回更新后与旧团队信息用于失败回滚。
-func (d *DB) ReserveUpdateUnitLimits(ctx context.Context, id int64, name, desc string, cpu, mem, storage int64, disabled bool) (updated, old *models.Unit, err error) {
-	tx, err := d.pool.Begin(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer tx.Rollback(ctx)
-	platform, err := lockPlatformLimitsTx(ctx, tx)
-	if err != nil {
-		return nil, nil, err
-	}
-	if _, err := lockUnitQuota(ctx, tx, id); err != nil {
-		return nil, nil, err
-	}
-	oldUnit, err := scanUnit(tx.QueryRow(ctx, `SELECT `+unitCols+` FROM units WHERE id=$1`, id))
-	if err != nil {
-		return nil, nil, err
-	}
-	if cpu <= 0 || mem <= 0 || storage <= 0 {
-		return nil, nil, quotaErr("CPU / 内存 / 存储上限必须大于 0")
-	}
-	usage, err := usageByUnitQ(ctx, tx, id)
-	if err != nil {
-		return nil, nil, err
-	}
-	if cpu < usage.CPUMilli || mem < usage.MemMi || storage < usage.StorageGi {
-		return nil, nil, quotaErr("新的上限不能低于该团队当前运行中的 CPU/内存用量及全部环境存储总量")
-	}
-	allocated, err := sumMemberStorageQ(ctx, tx, id, 0)
-	if err != nil {
-		return nil, nil, err
-	}
-	unitShared, err := sumUnitSharedStorageQ(ctx, tx, id, 0)
-	if err != nil {
-		return nil, nil, err
-	}
-	if storage < allocated+unitShared {
-		return nil, nil, quotaErr("存储上限不能低于已分配给成员的存储配额与团队共享存储容量合计")
-	}
-	var otherCPU, otherMem, otherStorage int64
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(sum(cpu_milli),0),COALESCE(sum(mem_mi),0),COALESCE(sum(storage_gi),0) FROM units WHERE id<>$1`, id).
-		Scan(&otherCPU, &otherMem, &otherStorage); err != nil {
-		return nil, nil, err
-	}
-	if otherCPU+cpu > platform.CPUMilli || otherMem+mem > platform.MemMi || otherStorage+storage > platform.StorageGi {
-		return nil, nil, quotaErr("超出平台剩余可分配资源")
-	}
-	if _, err := tx.Exec(ctx, `UPDATE units SET name=$2,description=$3,cpu_milli=$4,mem_mi=$5,storage_gi=$6,disabled=$7 WHERE id=$1`,
-		id, name, desc, cpu, mem, storage, disabled); err != nil {
-		return nil, nil, err
-	}
-	updatedUnit, err := scanUnit(tx.QueryRow(ctx, `SELECT `+unitCols+` FROM units WHERE id=$1`, id))
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, nil, err
-	}
-	return updatedUnit, oldUnit, nil
-}
-
-// RollbackUnitLimits 在 K8s 配额更新失败时恢复团队上限预留。
-func (d *DB) RollbackUnitLimits(ctx context.Context, old *models.Unit) error {
-	tx, err := d.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	if _, err := lockUnitQuota(ctx, tx, old.ID); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `UPDATE units SET name=$2,description=$3,cpu_milli=$4,mem_mi=$5,storage_gi=$6,disabled=$7 WHERE id=$1`,
-		old.ID, old.Name, old.Description, old.CPUMilli, old.MemMi, old.StorageGi, old.Disabled); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
-}
-
-// DeleteMemberReserved 在团队锁事务内重新校验并删除成员，释放其配额预留。
-func (d *DB) DeleteMemberReserved(ctx context.Context, unitID, userID int64) error {
-	tx, err := d.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	if _, err := lockUnitQuota(ctx, tx, unitID); err != nil {
-		return err
-	}
-	var role string
-	err = tx.QueryRow(ctx, `SELECT role FROM memberships WHERE unit_id=$1 AND user_id=$2 FOR UPDATE`, unitID, userID).Scan(&role)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return err
-	}
-	var envCount, storageCount int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM environments WHERE unit_id=$1 AND user_id=$2`, unitID, userID).Scan(&envCount); err != nil {
-		return err
-	}
-	if envCount > 0 {
-		return conflictErr("该用户在本团队仍有科研环境，请先删除其环境")
-	}
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM shared_storages WHERE unit_id=$1 AND user_id=$2`, unitID, userID).Scan(&storageCount); err != nil {
-		return err
-	}
-	if storageCount > 0 {
-		return conflictErr("该用户在本团队仍有共享存储，请先让其删除共享存储")
-	}
-	if role == "unit_admin" {
-		var admins int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM memberships WHERE unit_id=$1 AND role='unit_admin'`, unitID).Scan(&admins); err != nil {
-			return err
-		}
-		if admins <= 1 {
-			return quotaErr("团队至少需要保留一名团队管理员")
-		}
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM memberships WHERE unit_id=$1 AND user_id=$2`, unitID, userID); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -1424,16 +847,6 @@ func (d *DB) DeleteSharedStorageReserved(ctx context.Context, id int64) error {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	var unitID int64
-	if err := tx.QueryRow(ctx, `SELECT unit_id FROM shared_storages WHERE id=$1`, id).Scan(&unitID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		return err
-	}
-	if _, err := lockUnitQuota(ctx, tx, unitID); err != nil {
-		return err
-	}
 	var locked int64
 	if err := tx.QueryRow(ctx, `SELECT id FROM shared_storages WHERE id=$1 FOR UPDATE`, id).Scan(&locked); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

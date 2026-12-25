@@ -9,52 +9,15 @@ type User struct {
 	DisplayName     string    `json:"display_name"`
 	Email           string    `json:"email"`
 	IsPlatformAdmin bool      `json:"is_platform_admin"`
-	IsUnitAdmin     bool      `json:"is_unit_admin"`
-	UnitNames       string    `json:"unit_names,omitempty"`
+	CPUMilli        int64     `json:"cpu_milli"`
+	MemMi           int64     `json:"mem_mi"`
+	StorageGi       int64     `json:"storage_gi"`
+	UsedCPUMilli    int64     `json:"used_cpu_milli"`
+	UsedMemMi       int64     `json:"used_mem_mi"`
+	UsedStorageGi   int64     `json:"used_storage_gi"`
+	EnvCount        int       `json:"env_count"`
 	Disabled        bool      `json:"disabled"`
 	CreatedAt       time.Time `json:"created_at"`
-}
-
-type Unit struct {
-	ID          int64     `json:"id"`
-	Name        string    `json:"name"`
-	Slug        string    `json:"slug"`
-	Namespace   string    `json:"namespace"`
-	Description string    `json:"description"`
-	CPUMilli    int64     `json:"cpu_milli"`
-	MemMi       int64     `json:"mem_mi"`
-	StorageGi   int64     `json:"storage_gi"`
-	Disabled    bool      `json:"disabled"`
-	CreatedAt   time.Time `json:"created_at"`
-}
-
-type UnitView struct {
-	Unit
-	MemberCount        int   `json:"member_count"`
-	EnvCount           int   `json:"env_count"`
-	UsedCPUMilli       int64 `json:"used_cpu_milli"`
-	UsedMemMi          int64 `json:"used_mem_mi"`
-	UsedStorageGi      int64 `json:"used_storage_gi"`
-	AllocatedStorageGi int64 `json:"allocated_storage_gi"`
-}
-
-type Membership struct {
-	ID            int64     `json:"id"`
-	UnitID        int64     `json:"unit_id"`
-	UserID        int64     `json:"user_id"`
-	Role          string    `json:"role"`
-	CPUMilli      int64     `json:"cpu_milli"`
-	MemMi         int64     `json:"mem_mi"`
-	StorageGi     int64     `json:"storage_gi"`
-	CreatedAt     time.Time `json:"created_at"`
-	Username      string    `json:"username,omitempty"`
-	DisplayName   string    `json:"display_name,omitempty"`
-	UnitName      string    `json:"unit_name,omitempty"`
-	UnitSlug      string    `json:"unit_slug,omitempty"`
-	UsedCPUMilli  int64     `json:"used_cpu_milli,omitempty"`
-	UsedMemMi     int64     `json:"used_mem_mi,omitempty"`
-	UsedStorageGi int64     `json:"used_storage_gi,omitempty"`
-	EnvCount      int       `json:"env_count,omitempty"`
 }
 
 type TemplateCategory struct {
@@ -102,8 +65,6 @@ type Template struct {
 	CustomImageStatus string `json:"custom_image_status,omitempty"`
 
 	Scope         string `json:"scope"`
-	UnitID        *int64 `json:"unit_id,omitempty"`
-	UnitName      string `json:"unit_name,omitempty"`
 	CreatedBy     int64  `json:"created_by,omitempty"`
 	CreatedByName string `json:"created_by_name,omitempty"`
 
@@ -121,7 +82,6 @@ type EnvService struct {
 type Environment struct {
 	ID                 int64         `json:"id"`
 	Name               string        `json:"name"`
-	UnitID             int64         `json:"unit_id"`
 	UserID             int64         `json:"user_id"`
 	TemplateID         int64         `json:"template_id"`
 	CustomImageID      *int64        `json:"custom_image_id,omitempty"`
@@ -166,8 +126,6 @@ type Environment struct {
 	StatusMessage      string        `json:"status_message"`
 	CreatedAt          time.Time     `json:"created_at"`
 	UpdatedAt          time.Time     `json:"updated_at"`
-	UnitName           string        `json:"unit_name,omitempty"`
-	UnitSlug           string        `json:"unit_slug,omitempty"`
 	Username           string        `json:"username,omitempty"`
 	DisplayName        string        `json:"display_name,omitempty"`
 	TemplateName       string        `json:"template_name,omitempty"`
@@ -226,7 +184,6 @@ type PortListView struct {
 type SharedStorage struct {
 	ID          int64     `json:"id"`
 	UserID      int64     `json:"user_id"`
-	UnitID      int64     `json:"unit_id"`
 	Name        string    `json:"name"`
 	PVCName     string    `json:"pvc_name"`
 	Namespace   string    `json:"namespace"`
@@ -236,7 +193,6 @@ type SharedStorage struct {
 	CreatedAt   time.Time `json:"created_at"`
 	Username    string    `json:"username,omitempty"`
 	DisplayName string    `json:"display_name,omitempty"`
-	UnitName    string    `json:"unit_name,omitempty"`
 }
 
 type Snapshot struct {
@@ -313,7 +269,6 @@ type Overview struct {
 	ClusterMemMi       int64          `json:"cluster_mem_mi"`
 	PlatformLimits     PlatformLimits `json:"platform_limits"`
 	Allocated          PlatformLimits `json:"allocated"`
-	UnitCount          int            `json:"unit_count"`
 	UserCount          int            `json:"user_count"`
 	EnvCount           int            `json:"env_count"`
 	RunningEnvCount    int            `json:"running_env_count"`
@@ -345,8 +300,6 @@ type CustomImage struct {
 	SourceEnvPodName   string     `json:"source_env_pod_name"`
 	SourceTemplateID   int64      `json:"source_template_id"`
 	SourceTemplateName string     `json:"source_template_name"`
-	OwnerUnitID        *int64     `json:"owner_unit_id,omitempty"`
-	OwnerUnitName      string     `json:"owner_unit_name,omitempty"`
 	CreatedBy          int64      `json:"created_by"`
 	CreatedByName      string     `json:"created_by_name"`
 	CreatedAt          time.Time  `json:"created_at"`
@@ -377,8 +330,6 @@ type SourceSnapshot struct {
 	PodName          string    `json:"pod_name"`
 	PVCName          string    `json:"pvc_name"`
 	Namespace        string    `json:"namespace"`
-	UnitID           int64     `json:"unit_id"`
-	UnitName         string    `json:"unit_name"`
 	UserID           int64     `json:"user_id"`
 	Username         string    `json:"username"`
 	TemplateID       int64     `json:"template_id"`

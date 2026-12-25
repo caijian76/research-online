@@ -4,11 +4,7 @@
       <div>
         <h2 class="page-title">{{ auth.isAdmin ? '平台工作台' : '我的工作台' }}</h2>
         <p class="page-sub">
-          {{ auth.isAdmin
-            ? '集群资源、研发团队分配与环境运行概览'
-            : (auth.unitAdminUnits.length
-              ? '仅显示您的个人环境与配额，团队全量信息请在「团队管理」中查看'
-              : '查看您的团队配额并快速进入科研环境') }}
+          {{ auth.isAdmin ? '集群资源、用户配额分配与环境运行概览' : '查看个人资源配额并快速进入科研环境' }}
         </p>
       </div>
     </div>
@@ -38,8 +34,8 @@
         </div>
         <div class="stat-card">
           <div class="stat-icon" style="color: #ea580c; background: #fff7ed"><OfficeBuilding /></div>
-          <div class="label">研发团队 / 用户 / 环境</div>
-          <div class="value">{{ overview.unit_count || 0 }} <span class="small muted">/ {{ overview.user_count || 0 }} / {{ overview.env_count || 0 }}</span></div>
+          <div class="label">用户 / 环境</div>
+          <div class="value">{{ overview.user_count || 0 }} <span class="small muted">/ {{ overview.env_count || 0 }}</span></div>
           <div class="hint">运行中环境 {{ overview.running_env_count || 0 }} 个</div>
         </div>
       </div>
@@ -74,13 +70,9 @@
             <el-icon><Monitor /></el-icon>
             <div><b>科研环境</b><span>查看与运维平台内全部环境</span></div>
           </div>
-          <div class="quick" @click="$router.push('/units')">
-            <el-icon><OfficeBuilding /></el-icon>
-            <div><b>研发团队</b><span>创建团队、分配资源上限</span></div>
-          </div>
           <div class="quick" @click="$router.push('/users')">
             <el-icon><User /></el-icon>
-            <div><b>用户管理</b><span>平台账号与管理员权限</span></div>
+            <div><b>用户管理</b><span>角色管理与个人资源配额</span></div>
           </div>
           <div class="quick" @click="$router.push('/templates')">
             <el-icon><Box /></el-icon>
@@ -103,41 +95,35 @@
           <div class="hint">运行中 {{ runningCount }} 个</div>
         </div>
         <div class="stat-card">
-          <div class="stat-icon" style="color: #059669; background: #ecfdf5"><OfficeBuilding /></div>
-          <div class="label">所属团队</div>
-          <div class="value unit-names">{{ unitNames }}</div>
-          <div class="hint">{{ auth.unitAdminUnits.length ? `管理 ${auth.unitAdminUnits.length} 个团队` : '科研人员' }}</div>
+          <div class="stat-icon" style="color: #059669; background: #ecfdf5"><Coin /></div>
+          <div class="label">个人资源配额</div>
+          <div class="value unit-names">{{ cpuCores(auth.user?.cpu_milli) }} 核 / {{ memGiB(auth.user?.mem_mi) }} GiB</div>
+          <div class="hint">存储上限 {{ gi(auth.user?.storage_gi) }} GiB · 研发人员</div>
         </div>
       </div>
 
       <div class="panel">
-        <h3 class="panel-title">团队与个人资源配额</h3>
-        <el-empty v-if="!auth.memberships.length" description="您还未加入任何团队，请联系平台管理员" />
-        <div v-for="m in auth.memberships" :key="m.unit_id" class="quota-row">
+        <h3 class="panel-title">个人资源配额</h3>
+        <el-empty v-if="!(auth.user?.cpu_milli || auth.user?.mem_mi || auth.user?.storage_gi)" description="管理员尚未为您分配资源配额，请联系系统管理员" />
+        <div v-else class="quota-row">
           <div class="quota-head">
+            <div><b>{{ auth.user?.display_name || auth.user?.username }}</b></div>
             <div>
-              <b>{{ m.unit_name }}</b>
-              <el-tag size="small" :type="m.role === 'unit_admin' ? 'warning' : 'info'" style="margin-left: 8px">
-                {{ m.role === 'unit_admin' ? '团队管理员' : '科研人员' }}
-              </el-tag>
-            </div>
-            <div>
-              <el-button v-if="m.role === 'unit_admin'" size="small" @click="$router.push(`/unit/${m.unit_id}`)">团队管理</el-button>
-              <el-button size="small" type="primary" plain @click="$router.push('/environments')">创建环境</el-button>
+              <el-button size="small" type="primary" plain @click="$router.push('/environments')">管理环境</el-button>
             </div>
           </div>
           <div class="quota-bars">
             <div>
-              <span class="small muted">CPU 运行中 {{ cpuCores(m.used_cpu_milli) }} / {{ cpuCores(m.cpu_milli) }} 核</span>
-              <el-progress :percentage="pct(m.used_cpu_milli, m.cpu_milli)" :stroke-width="6" />
+              <span class="small muted">CPU 运行中 {{ cpuCores(auth.user?.used_cpu_milli) }} / {{ cpuCores(auth.user?.cpu_milli) }} 核</span>
+              <el-progress :percentage="pct(auth.user?.used_cpu_milli, auth.user?.cpu_milli)" :stroke-width="6" />
             </div>
             <div>
-              <span class="small muted">内存 运行中 {{ memGiB(m.used_mem_mi) }} / {{ memGiB(m.mem_mi) }} GiB</span>
-              <el-progress :percentage="pct(m.used_mem_mi, m.mem_mi)" :stroke-width="6" color="#7c3aed" />
+              <span class="small muted">内存 运行中 {{ memGiB(auth.user?.used_mem_mi) }} / {{ memGiB(auth.user?.mem_mi) }} GiB</span>
+              <el-progress :percentage="pct(auth.user?.used_mem_mi, auth.user?.mem_mi)" :stroke-width="6" color="#7c3aed" />
             </div>
             <div>
-              <span class="small muted">存储 已用 {{ gi(m.used_storage_gi) }} / {{ gi(m.storage_gi) }} GiB</span>
-              <el-progress :percentage="pct(m.used_storage_gi, m.storage_gi)" :stroke-width="6" color="#059669" />
+              <span class="small muted">存储 已用 {{ gi(auth.user?.used_storage_gi) }} / {{ gi(auth.user?.storage_gi) }} GiB</span>
+              <el-progress :percentage="pct(auth.user?.used_storage_gi, auth.user?.storage_gi)" :stroke-width="6" color="#059669" />
             </div>
           </div>
         </div>
@@ -147,7 +133,7 @@
         <h3 class="panel-title">最近环境</h3>
         <el-table :data="envs.slice(0, 5)" size="small">
           <el-table-column prop="name" label="名称" min-width="160" />
-          <el-table-column prop="unit_name" label="团队" width="150" />
+          <el-table-column prop="username" label="创建人" width="150" />
           <el-table-column label="状态" width="110">
             <template #default="{ row }">
               <el-tag size="small" :type="statusOf(row.status).type">{{ statusOf(row.status).label }}</el-tag>
@@ -176,7 +162,6 @@ const loading = ref(false)
 const overview = ref({})
 const envs = ref([])
 const runningCount = computed(() => envs.value.filter((e) => e.status === 'running').length)
-const unitNames = computed(() => auth.memberships.map((m) => m.unit_name).filter(Boolean).join('、') || '未加入团队')
 
 async function load(silent = false) {
   if (!silent) loading.value = true
@@ -192,7 +177,7 @@ async function load(silent = false) {
   }
 }
 onMounted(load)
-const offEvents = onEvent(['overview', 'environments', 'env', 'unit', 'units'], () => load(true).catch(() => {}))
+const offEvents = onEvent(['overview', 'environments', 'env', 'users'], () => load(true).catch(() => {}))
 onBeforeUnmount(() => offEvents())
 </script>
 

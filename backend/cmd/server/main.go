@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"log"
 	"net/http"
@@ -22,6 +23,11 @@ import (
 var version = "dev"
 
 func main() {
+	migrateWorkspaceFlag := flag.Bool("migrate-workspace", false, "把旧团队命名空间中的环境/共享存储/快照迁移到统一工作区命名空间")
+	migrateDryRun := flag.Bool("migrate-dry-run", false, "仅输出迁移计划，不执行变更")
+	migrateCleanup := flag.Bool("migrate-cleanup", false, "迁移成功后删除旧团队命名空间")
+	flag.Parse()
+
 	cfg := config.Load()
 	log.Printf("research platform backend starting")
 
@@ -50,9 +56,23 @@ func main() {
 	}
 	log.Printf("database ready, platform admin user: %s", cfg.AdminUsername)
 
-	kc, err := kube.New(cfg.StorageClass, cfg.SharedStorageClass, cfg.PublicHost, cfg.UnitNSPrefix)
+	kc, err := kube.New(cfg.StorageClass, cfg.SharedStorageClass, cfg.PublicHost, cfg.UnitNSPrefix, cfg.WorkspaceNamespace)
 	if err != nil {
 		log.Fatalf("init kubernetes client: %v", err)
+	}
+	am, err := auth.New(cfg.JWTSecret, cfg.SecretKey)
+	if err != nil {
+		log.Fatalf("init auth: %v", err)
+	}
+	if *migrateWorkspaceFlag {
+		migrateCtx, migrateCancel := context.WithTimeout(context.Background(), 4*time.Hour)
+		if err := migrateWorkspace(migrateCtx, database, kc, am, cfg, migrateOptions{DryRun: *migrateDryRun, Cleanup: *migrateCleanup}); err != nil {
+			migrateCancel()
+			log.Fatalf("migrate workspace: %v", err)
+		}
+		migrateCancel()
+		log.Printf("workspace migration finished")
+		return
 	}
 	checkCtx, checkCancel := context.WithTimeout(context.Background(), 30*time.Second)
 	if err := checkStartupDependencies(checkCtx, database, kc); err != nil {
@@ -67,13 +87,21 @@ func main() {
 	}
 	defer close(informerStop)
 	reconcileCtx, reconcileCancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	reconcileUnitNamespaces(reconcileCtx, database, kc)
+	limits, err := database.GetPlatformLimits(reconcileCtx)
+	if err != nil {
+		log.Printf("load platform limits: %v", err)
+	} else {
+		if limits.CPUMilli <= 0 && limits.MemMi <= 0 {
+			if _, cpu, mem, capErr := kc.NodeCapacity(reconcileCtx); capErr == nil {
+				limits, _ = database.InitPlatformLimitsIfEmpty(reconcileCtx, cpu, mem, cfg.PlatformStorageGi)
+			}
+		}
+		if err := kc.EnsureWorkspaceNamespace(reconcileCtx, cfg.WorkspaceNamespace, limits.CPUMilli, limits.MemMi, limits.StorageGi); err != nil {
+			log.Printf("ensure workspace namespace %s: %v", cfg.WorkspaceNamespace, err)
+		}
+	}
 	reconcileOrphanEnvironments(reconcileCtx, database, kc)
 	reconcileCancel()
-	am, err := auth.New(cfg.JWTSecret, cfg.SecretKey)
-	if err != nil {
-		log.Fatalf("init auth: %v", err)
-	}
 
 	server := api.New(database, kc, am, cfg, version)
 	server.StartImageWorker(informerStop)
@@ -117,7 +145,7 @@ func checkStartupDependencies(ctx context.Context, database *db.DB, kc *kube.Cli
 }
 
 func reconcileOrphanEnvironments(parent context.Context, database *db.DB, kc *kube.Client) {
-	list, err := database.ListEnvironments(parent, 0, 0)
+	list, err := database.ListEnvironments(parent, 0)
 	if err != nil {
 		log.Printf("reconcile orphan environments: list environments: %v", err)
 		return
@@ -137,23 +165,4 @@ func reconcileOrphanEnvironments(parent context.Context, database *db.DB, kc *ku
 	if deleted > 0 {
 		log.Printf("reconciled orphan environment resources: %d deleted", deleted)
 	}
-}
-
-func reconcileUnitNamespaces(parent context.Context, database *db.DB, kc *kube.Client) {
-	units, err := database.ListUnits(parent)
-	if err != nil {
-		log.Printf("reconcile unit namespaces: list units: %v", err)
-		return
-	}
-	failed := 0
-	for _, u := range units {
-		unitCtx, cancel := context.WithTimeout(parent, 10*time.Second)
-		err := kc.EnsureUnitNamespace(unitCtx, u.Name, u.Slug, u.Namespace, u.CPUMilli, u.MemMi, u.StorageGi)
-		cancel()
-		if err != nil {
-			failed++
-			log.Printf("reconcile unit namespace %s: %v", u.Namespace, err)
-		}
-	}
-	log.Printf("reconciled unit namespaces: %d total, %d failed", len(units), failed)
 }

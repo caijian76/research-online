@@ -57,6 +57,7 @@ type Client struct {
 	sharedStorageClass string
 	publicHost         string
 	unitNSPrefix       string
+	workspaceNamespace string
 	podFactory         informers.SharedInformerFactory
 	podLister          listersv1.PodLister
 	podInformer        cache.SharedIndexInformer
@@ -115,7 +116,7 @@ var (
 	snapshotClassGVR = schema.GroupVersionResource{Group: "snapshot.storage.k8s.io", Version: "v1", Resource: "volumesnapshotclasses"}
 )
 
-func New(storageClass, sharedStorageClass, publicHost, unitNSPrefix string) (*Client, error) {
+func New(storageClass, sharedStorageClass, publicHost, unitNSPrefix, workspaceNamespace string) (*Client, error) {
 	var cfg *rest.Config
 	var err error
 	if os.Getenv("KUBERNETES_SERVICE_HOST") != "" {
@@ -153,7 +154,7 @@ func New(storageClass, sharedStorageClass, publicHost, unitNSPrefix string) (*Cl
 		}))
 	podInf := factory.Core().V1().Pods()
 	return &Client{
-		cs: cs, dyn: dyn, disc: disc, cfg: cfg, storageClass: storageClass, sharedStorageClass: sharedStorageClass, publicHost: publicHost, unitNSPrefix: unitNSPrefix,
+		cs: cs, dyn: dyn, disc: disc, cfg: cfg, storageClass: storageClass, sharedStorageClass: sharedStorageClass, publicHost: publicHost, unitNSPrefix: unitNSPrefix, workspaceNamespace: workspaceNamespace,
 		podFactory: factory, podLister: podInf.Lister(), podInformer: podInf.Informer(),
 	}, nil
 }
@@ -262,8 +263,8 @@ func (c *Client) PublicHost(ctx context.Context) string {
 	return "127.0.0.1"
 }
 
-func (c *Client) UnitNamespace(slug string) string {
-	return c.unitNSPrefix + slug
+func (c *Client) WorkspaceNamespace() string {
+	return c.workspaceNamespace
 }
 
 func (c *Client) NodeAddress(ctx context.Context) (string, error) {
@@ -318,6 +319,87 @@ func (c *Client) NodeCapacity(ctx context.Context) ([]models.NodeInfo, int64, in
 		out = append(out, info)
 	}
 	return out, totalCPU, totalMem, nil
+}
+
+// EnsureWorkspaceNamespace 创建统一工作区命名空间并同步平台配额。
+func (c *Client) EnsureWorkspaceNamespace(ctx context.Context, namespace string, cpuMilli, memMi, storageGi int64) error {
+	if namespace == "" {
+		return fmt.Errorf("workspace namespace is empty")
+	}
+	labels := map[string]string{
+		PlatformLabel:               "true",
+		"app.kubernetes.io/part-of": "research-platform",
+		"lxcfs-admission-webhook":   "enabled",
+	}
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace, Labels: labels}}
+	if _, err := c.cs.CoreV1().Namespaces().Create(ctx, ns, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+		return err
+	}
+	const (
+		buildReserveCPUMilli = int64(2000)
+		buildReserveMemMi    = int64(2048)
+	)
+	buildReserveStorageGi := storageGi
+	quota := &corev1.ResourceQuota{
+		ObjectMeta: metav1.ObjectMeta{Name: QuotaName, Namespace: namespace, Labels: labels},
+		Spec: corev1.ResourceQuotaSpec{Hard: corev1.ResourceList{
+			corev1.ResourceRequestsCPU:            *resource.NewMilliQuantity(cpuMilli+buildReserveCPUMilli, resource.DecimalSI),
+			corev1.ResourceRequestsMemory:         *resource.NewQuantity((memMi+buildReserveMemMi)*1024*1024, resource.BinarySI),
+			corev1.ResourceLimitsCPU:              *resource.NewMilliQuantity(cpuMilli+buildReserveCPUMilli, resource.DecimalSI),
+			corev1.ResourceLimitsMemory:           *resource.NewQuantity((memMi+buildReserveMemMi)*1024*1024, resource.BinarySI),
+			corev1.ResourceRequestsStorage:        *resource.NewQuantity((storageGi+buildReserveStorageGi)*1024*1024*1024, resource.BinarySI),
+			corev1.ResourcePersistentVolumeClaims: *resource.NewQuantity(200, resource.DecimalSI),
+			corev1.ResourcePods:                   *resource.NewQuantity(200, resource.DecimalSI),
+		}},
+	}
+	if err := c.applyQuota(ctx, quota); err != nil {
+		return err
+	}
+	defReqCPU, defReqMem, defCPU, defMem := int64(200), int64(256), int64(500), int64(512)
+	if defReqCPU > cpuMilli {
+		defReqCPU = cpuMilli
+	}
+	if defCPU > cpuMilli {
+		defCPU = cpuMilli
+	}
+	if defReqMem > memMi {
+		defReqMem = memMi
+	}
+	if defMem > memMi {
+		defMem = memMi
+	}
+	limitRange := &corev1.LimitRange{
+		ObjectMeta: metav1.ObjectMeta{Name: LimitRangeName, Namespace: namespace, Labels: labels},
+		Spec: corev1.LimitRangeSpec{Limits: []corev1.LimitRangeItem{{
+			Type: corev1.LimitTypeContainer,
+			Max: corev1.ResourceList{
+				corev1.ResourceCPU:    *resource.NewMilliQuantity(cpuMilli+buildReserveCPUMilli, resource.DecimalSI),
+				corev1.ResourceMemory: *resource.NewQuantity((memMi+buildReserveMemMi)*1024*1024, resource.BinarySI),
+			},
+			DefaultRequest: corev1.ResourceList{
+				corev1.ResourceCPU:    *resource.NewMilliQuantity(defReqCPU, resource.DecimalSI),
+				corev1.ResourceMemory: *resource.NewQuantity(defReqMem*1024*1024, resource.BinarySI),
+			},
+			Default: corev1.ResourceList{
+				corev1.ResourceCPU:    *resource.NewMilliQuantity(defCPU, resource.DecimalSI),
+				corev1.ResourceMemory: *resource.NewQuantity(defMem*1024*1024, resource.BinarySI),
+			},
+		}}},
+	}
+	if _, err := c.cs.CoreV1().LimitRanges(namespace).Create(ctx, limitRange, metav1.CreateOptions{}); err != nil {
+		if !apierrors.IsAlreadyExists(err) {
+			return err
+		}
+		existing, getErr := c.cs.CoreV1().LimitRanges(namespace).Get(ctx, LimitRangeName, metav1.GetOptions{})
+		if getErr != nil {
+			return getErr
+		}
+		limitRange.ResourceVersion = existing.ResourceVersion
+		if _, err := c.cs.CoreV1().LimitRanges(namespace).Update(ctx, limitRange, metav1.UpdateOptions{}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // EnsureUnitNamespace creates the unit namespace and enforces its ResourceQuota/LimitRange.

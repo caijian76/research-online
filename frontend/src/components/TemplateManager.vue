@@ -1,15 +1,17 @@
 <template>
-  <div :class="isUnitMode ? '' : 'page'">
-    <div v-if="!isUnitMode" class="page-header">
+  <div class="page">
+    <div class="page-header">
       <div>
-        <h2 class="page-title">容器模板管理</h2>
-        <p class="page-sub">定义科研环境使用的镜像、推荐最小规格与 SSH / noVNC / Coder Server / Jupyter 服务端口；根文件系统模式由用户创建环境时自选</p>
+        <h2 class="page-title">{{ isPersonalMode ? '我的模板' : '容器模板管理' }}</h2>
+        <p class="page-sub">
+          {{ isPersonalMode
+            ? '定义仅自己可见的个人容器模板，可绑定自己制作的自定义镜像'
+            : '定义平台全局模板与个人模板；全局模板对所有研发人员可用，个人模板仅创建者可见' }}
+        </p>
       </div>
-      <el-button type="primary" @click="openCreate"><el-icon><Plus /></el-icon>&nbsp;新建模板</el-button>
-    </div>
-    <div v-else class="unit-tpl-toolbar">
-      <div class="grow"></div>
-      <el-button type="primary" @click="openCreate"><el-icon><Plus /></el-icon>&nbsp;新建本团队模板</el-button>
+      <el-button type="primary" @click="openCreate">
+        <el-icon><Plus /></el-icon>&nbsp;{{ isPersonalMode ? '新建个人模板' : '新建全局模板' }}
+      </el-button>
     </div>
 
     <div class="panel">
@@ -28,6 +30,14 @@
         <el-table-column label="类别" width="110">
           <template #default="{ row }">
             <el-tag size="small" type="info">{{ row.category_name }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="!isPersonalMode" label="范围" width="160">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.scope === 'platform' ? 'primary' : 'warning'">
+              {{ row.scope === 'platform' ? '全局' : '个人' }}
+            </el-tag>
+            <span v-if="row.scope === 'personal'" class="small muted" style="margin-left: 6px">{{ row.created_by_name || '未知用户' }}</span>
           </template>
         </el-table-column>
         <el-table-column label="模板" min-width="220">
@@ -79,18 +89,18 @@
           </template>
         </el-table-column>
       </el-table>
-      <el-empty v-if="!loading && !filteredTemplates.length" :description="isUnitMode ? '暂无本团队模板' : '暂无模板'" />
+      <el-empty v-if="!loading && !filteredTemplates.length" :description="isPersonalMode ? '暂无个人模板' : '暂无模板'" />
     </div>
 
-    <el-dialog v-model="dialog" :title="editing ? (isUnitMode ? '编辑本团队模板' : '编辑模板') : (isUnitMode ? '新建本团队模板' : '新建模板')" width="680px" destroy-on-close>
+    <el-dialog v-model="dialog" :title="editing ? (isPersonalMode ? '编辑个人模板' : '编辑模板') : (isPersonalMode ? '新建个人模板' : '新建全局模板')" width="680px" destroy-on-close>
       <div class="tpl-form">
         <div class="tpl-section-title">基础信息</div>
         <div class="tpl-field tpl-single">
           <div class="tpl-label-row">
             <div class="tpl-label">模板类别</div>
             <div class="tpl-label-actions">
-              <el-button v-if="!isUnitMode && auth.isAdmin" link type="primary" size="small" @click="openCatAdmin">管理类别</el-button>
-              <el-button link type="primary" size="small" @click="openCatCreate"><el-icon><Plus /></el-icon>&nbsp;新增类别</el-button>
+              <el-button v-if="!isPersonalMode && auth.isAdmin" link type="primary" size="small" @click="openCatAdmin">管理类别</el-button>
+              <el-button v-if="!isPersonalMode && auth.isAdmin" link type="primary" size="small" @click="openCatCreate"><el-icon><Plus /></el-icon>&nbsp;新增类别</el-button>
             </div>
           </div>
           <el-select v-model="form.category_id" placeholder="选择类别" style="width: 100%">
@@ -119,7 +129,9 @@
               {{ selectedCustomImage.source_template_name || '未知模板' }} / {{ selectedCustomImage.source_env_name || '未知环境' }} ·
               <span class="mono" :title="selectedCustomImage.image_ref">{{ selectedCustomImage.repository }}:{{ selectedCustomImage.tag }}</span>
             </div>
-            <div v-if="!readyCustomImages.length" class="tpl-hint hint-warn" style="margin-top: 6px">暂无已发布的自定义镜像，请先在「自定义镜像」页面制作。</div>
+            <div v-if="!readyCustomImages.length" class="tpl-hint hint-warn" style="margin-top: 6px">
+              {{ isPersonalMode ? '暂无自己制作的自定义镜像，请先在「自定义镜像」页面制作。' : '暂无已发布的自定义镜像。' }}
+            </div>
           </template>
         </div>
         <div class="tpl-field tpl-single">
@@ -181,7 +193,7 @@
       <div class="tpl-field">
         <div class="tpl-label">类别名称</div>
         <el-input v-model="catForm.name" maxlength="20" show-word-limit placeholder="例如 人工智能框架" @keyup.enter="createCategory" />
-        <div class="tpl-hint" style="margin-top: 6px">类别为全局共享，所有团队新建模板时均可选择；类别代码由系统自动生成，无需填写。</div>
+        <div class="tpl-hint" style="margin-top: 6px">类别为全局共享，所有模板均可选择；类别代码由系统自动生成，无需填写。</div>
       </div>
       <template #footer>
         <el-button @click="catDialog = false">取消</el-button>
@@ -225,11 +237,10 @@ import { cpuCores, memGiB, gi } from '@/utils'
 
 const auth = useAuth()
 const props = defineProps({
-  mode: { type: String, default: 'platform' },
-  unitId: { type: [Number, String], default: null }
+  mode: { type: String, default: 'platform' }
 })
-const isUnitMode = computed(() => props.mode === 'unit')
-const templatesApi = computed(() => isUnitMode.value ? `/units/${props.unitId}/templates` : '/admin/templates')
+const isPersonalMode = computed(() => props.mode === 'personal')
+const templatesApi = computed(() => isPersonalMode.value ? '/personal-templates' : '/admin/templates')
 const templates = ref([])
 const categories = ref([])
 const customImages = ref([])
@@ -352,7 +363,7 @@ async function load(silent = false) {
     ])
     templates.value = tpls
     categories.value = cats
-    customImages.value = isUnitMode.value ? imgs.filter((img) => img.owner_unit_id === Number(props.unitId)) : imgs
+    customImages.value = isPersonalMode.value ? imgs.filter((img) => img.created_by === auth.user?.id) : imgs
   } finally {
     if (!silent) loading.value = false
   }
@@ -485,7 +496,7 @@ async function save() {
       ElMessage.success('模板已更新')
     } else {
       await api.post(templatesApi.value, payload)
-      ElMessage.success(isUnitMode.value ? '本团队模板已创建' : '模板已创建')
+      ElMessage.success(isPersonalMode.value ? '个人模板已创建' : '模板已创建')
     }
     dialog.value = false
     await load()
@@ -496,7 +507,7 @@ async function save() {
 
 async function remove(row) {
   try {
-    await ElMessageBox.confirm(`确定删除${isUnitMode.value ? '本团队模板' : '模板'}「${row.name}」吗？已创建的环境不受影响。`, '删除模板',
+    await ElMessageBox.confirm(`确定删除${isPersonalMode.value ? '个人模板' : '模板'}「${row.name}」吗？已创建的环境不受影响。`, '删除模板',
       { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' })
     await api.delete(`${templatesApi.value}/${row.id}`)
     ElMessage.success('模板已删除')

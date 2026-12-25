@@ -142,7 +142,7 @@
                 <el-option v-for="s in envStorages" :key="s.id" :label="sharedStorageLabel(s)" :value="s.id">
                   <div class="shared-storage-option">
                     <span class="shared-storage-option-name">{{ s.name }}（{{ gi(s.size_gi) }} GiB{{ s.pvc_status === 'pending' ? '，创建中' : '' }}）</span>
-                    <el-tag size="small" :type="s.scope === 'unit' ? 'warning' : 'info'">{{ s.scope === 'unit' ? '团队' : '个人' }}</el-tag>
+                    <el-tag size="small" :type="s.scope === 'public' ? 'warning' : 'info'">{{ s.scope === 'public' ? '公共' : '个人' }}</el-tag>
                   </div>
                 </el-option>
               </el-select>
@@ -164,10 +164,10 @@
               </div>
             </div>
             <div v-if="envSharedReadOnlyForced" class="tpl-hint hint-warn" style="margin-bottom: 4px">
-              团队共享存储仅创建者可读写，其他成员只能只读挂载。
+              公共共享存储仅创建者可读写，其他用户只能只读挂载。
             </div>
             <div class="tpl-hint" style="margin-bottom: 10px">
-              目录不能为 /，且不能位于 /proc、/sys、/dev、/etc 下。个人共享存储容量计入个人存储额度，团队共享存储容量计入团队存储额度，挂载不重复占用。
+              目录不能为 /，且不能位于 /proc、/sys、/dev、/etc 下。个人共享存储容量计入个人存储额度，公共共享存储容量计入平台存储额度，挂载不重复占用。
             </div>
           </template>
           <div class="tpl-section-title">服务与端口</div>
@@ -272,7 +272,7 @@ const selectedEnvStorage = computed(() => (
 ))
 const envSharedReadOnlyForced = computed(() => {
   const s = selectedEnvStorage.value
-  return !!s && s.scope === 'unit' && s.user_id !== editingRow.value?.user_id
+  return !!s && s.scope === 'public' && s.user_id !== editingRow.value?.user_id
 })
 
 function openConnect(row) {
@@ -320,23 +320,18 @@ function onMore(row, cmd) {
 async function loadOwnerQuota(row) {
   ownerQuota.value = null
   try {
+    let u = null
     if (row.user_id === auth.user?.id) {
-      const me = await auth.fetchMe()
-      const m = (me.memberships || []).find((x) => x.unit_id === row.unit_id)
-      if (m) {
-        ownerQuota.value = {
-          cpu: m.cpu_milli, mem: m.mem_mi, storage: m.storage_gi,
-          used_cpu: m.used_cpu_milli || 0, used_mem: m.used_mem_mi || 0, used_storage: m.used_storage_gi || 0
-        }
-      }
-      return
+      await auth.fetchMe()
+      u = auth.user
+    } else {
+      const users = await api.get('/admin/users')
+      u = users.find((x) => x.id === row.user_id)
     }
-    const members = await api.get(`/units/${row.unit_id}/members`)
-    const m = members.find((x) => x.user_id === row.user_id)
-    if (m) {
+    if (u) {
       ownerQuota.value = {
-        cpu: m.cpu_milli, mem: m.mem_mi, storage: m.storage_gi,
-        used_cpu: m.used_cpu_milli || 0, used_mem: m.used_mem_mi || 0, used_storage: m.used_storage_gi || 0
+        cpu: u.cpu_milli, mem: u.mem_mi, storage: u.storage_gi,
+        used_cpu: u.used_cpu_milli || 0, used_mem: u.used_mem_mi || 0, used_storage: u.used_storage_gi || 0
       }
     }
   } catch {}

@@ -4,31 +4,25 @@
       <div>
         <h2 class="page-title">共享存储</h2>
         <p class="page-sub">
-          创建 ReadWriteMany 共享存储，可在您的多个科研环境中同时挂载同一份数据。
+          创建 ReadWriteMany 个人共享存储，可在您的多个科研环境中同时挂载同一份数据；公共共享存储由系统管理员维护。
         </p>
       </div>
       <div>
-        <el-button v-if="!auth.isAdmin" type="primary" @click="openCreate">
+        <el-button type="primary" @click="openCreate">
           <el-icon><Plus /></el-icon>&nbsp;新建共享存储
         </el-button>
       </div>
     </div>
 
-    <el-alert v-if="auth.isAdmin" type="info" :closable="false" show-icon
-      title="平台管理员不提供共享存储功能，共享存储属于研发团队用户。" />
-
-    <template v-else>
-      <el-alert v-if="!membership" type="warning" :closable="false" show-icon
-        title="您尚未加入任何研发团队，无法创建共享存储，请联系管理员。" />
-
-      <div v-if="membership" class="quota-card">
+    <template>
+      <div class="quota-card">
         <div class="quota-main">
           <span class="quota-label">个人存储配额</span>
-          <span class="quota-value">已用 {{ gi(membership.used_storage_gi) }} / {{ gi(membership.storage_gi) }} GiB</span>
+          <span class="quota-value">已用 {{ gi(auth.user?.used_storage_gi) }} / {{ gi(auth.user?.storage_gi) }} GiB</span>
           <span class="quota-free">可用 {{ gi(freeStorageGi) }} GiB</span>
         </div>
-        <el-progress :percentage="pct(membership.used_storage_gi, membership.storage_gi)" :stroke-width="6" color="#059669" />
-        <div class="small muted" style="margin-top: 6px">统计包含全部环境配置存储与共享存储容量。</div>
+        <el-progress :percentage="pct(auth.user?.used_storage_gi, auth.user?.storage_gi)" :stroke-width="6" color="#059669" />
+        <div class="small muted" style="margin-top: 6px">统计包含全部环境配置存储与个人共享存储容量。</div>
       </div>
 
       <div class="panel">
@@ -61,6 +55,33 @@
           </el-table-column>
         </el-table>
         <el-empty v-if="!loading && !storages.length" description="还没有共享存储" />
+      </div>
+
+      <div v-if="!auth.isAdmin" class="panel" style="margin-top: 16px">
+        <h3 class="panel-title">公共共享存储 <span class="panel-sub">由系统管理员维护，可只读挂载</span></h3>
+        <el-table :data="publicStorages" v-loading="loading">
+          <el-table-column label="名称" min-width="160">
+            <template #default="{ row }">
+              <div style="font-weight: 600">{{ row.name }}</div>
+              <div class="small muted">创建人 {{ row.display_name || row.username || '-' }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="大小" width="110">
+            <template #default="{ row }">{{ gi(row.size_gi) }} GiB</template>
+          </el-table-column>
+          <el-table-column label="PVC 名称" min-width="220">
+            <template #default="{ row }">
+              <span class="mono">{{ row.pvc_name }}</span>
+              <div class="small muted">命名空间 {{ row.namespace }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="状态" width="110">
+            <template #default="{ row }">
+              <el-tag size="small" :type="statusOf(row.pvc_status).type">{{ statusOf(row.pvc_status).label }}</el-tag>
+            </template>
+          </el-table-column>
+        </el-table>
+        <el-empty v-if="!loading && !publicStorages.length" description="暂无公共共享存储" />
       </div>
     </template>
 
@@ -97,7 +118,7 @@
         </el-form-item>
         <el-form-item label="大小" required>
           <el-input-number v-model="form.size_gi" :min="1" :step="1" :precision="0" style="width: 100%" />
-          <div class="small muted form-hint" v-if="membership">
+          <div class="small muted form-hint" v-if="auth.user?.storage_gi">
             当前可用 {{ gi(freeStorageGi) }} GiB<span v-if="Number(form.size_gi) > freeStorageGi" class="hint-warn">（已超出可用额度）</span>
           </div>
         </el-form-item>
@@ -123,6 +144,7 @@ import { pct, gi, fmtTime } from '@/utils'
 
 const auth = useAuth()
 const storages = ref([])
+const publicStorages = ref([])
 const loading = ref(false)
 const createDialog = ref(false)
 const creating = ref(false)
@@ -135,12 +157,7 @@ let pollTimer = null
 
 const form = reactive({ name: '', size_gi: 1 })
 
-const membership = computed(() => auth.memberships[0] || null)
-const freeStorageGi = computed(() => {
-  const m = membership.value
-  if (!m) return 0
-  return Math.max(0, Number(m.storage_gi || 0) - Number(m.used_storage_gi || 0))
-})
+const freeStorageGi = computed(() => Math.max(0, Number(auth.user?.storage_gi || 0) - Number(auth.user?.used_storage_gi || 0)))
 
 const editMaxGi = computed(() => (editRow.value ? Number(editRow.value.size_gi) + freeStorageGi.value : 0))
 const canExpand = computed(() => {
@@ -167,6 +184,9 @@ async function load(silent = false) {
   if (!silent) loading.value = true
   try {
     storages.value = await api.get('/shared-storages')
+    if (!auth.isAdmin) {
+      publicStorages.value = await api.get('/public-storages')
+    }
   } finally {
     if (!silent) loading.value = false
   }
@@ -184,10 +204,6 @@ function hasPending() {
 
 async function openCreate() {
   await auth.fetchMe().catch(() => {})
-  if (!membership.value) {
-    ElMessage.warning('您还没有加入任何研发团队，请联系管理员')
-    return
-  }
   form.name = ''
   form.size_gi = Math.min(10, Math.max(1, freeStorageGi.value || 1))
   createDialog.value = true
@@ -204,7 +220,7 @@ async function create() {
     ElMessage.warning('共享存储大小必须大于 0 GiB')
     return
   }
-  if (membership.value && size > freeStorageGi.value) {
+  if (size > freeStorageGi.value) {
     ElMessage.warning('容量超出个人可用存储额度，请调小容量或清理其他存储')
     return
   }
@@ -263,9 +279,8 @@ async function remove(row) {
 
 onMounted(async () => {
   await auth.fetchMe().catch(() => {})
-  if (auth.isAdmin) return
   await load()
-  offEvents = onEvent(['storages', 'overview', 'unit', 'units'], refresh)
+  offEvents = onEvent(['storages', 'overview'], refresh)
   pollTimer = setInterval(() => {
     if (document.visibilityState === 'visible' && hasPending()) load(true).catch(() => {})
   }, 8000)

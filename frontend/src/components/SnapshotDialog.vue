@@ -6,7 +6,7 @@
         <div>
           <div style="font-size: 16px; font-weight: 700">{{ env.name }}</div>
           <div class="small muted">
-            {{ env.unit_name }} · 命名空间 <span class="mono">{{ env.namespace }}</span> ·
+            命名空间 <span class="mono">{{ env.namespace }}</span> ·
             RootPV {{ gi(env.storage_gi) }} GiB
           </div>
         </div>

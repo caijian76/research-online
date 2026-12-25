@@ -68,8 +68,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/me/password", s.withAuth(s.handleChangePassword))
 
 	mux.HandleFunc("GET /api/templates", s.withAuth(s.handleListTemplates))
+	mux.HandleFunc("GET /api/personal-templates", s.withAuth(s.handleListPersonalTemplates))
+	mux.HandleFunc("POST /api/personal-templates", s.withAuth(s.handleCreatePersonalTemplate))
+	mux.HandleFunc("PATCH /api/personal-templates/{id}", s.withAuth(s.handleUpdatePersonalTemplate))
+	mux.HandleFunc("DELETE /api/personal-templates/{id}", s.withAuth(s.handleDeletePersonalTemplate))
 	mux.HandleFunc("GET /api/template-categories", s.withAuth(s.handleListTemplateCategories))
-	mux.HandleFunc("POST /api/template-categories", s.withAuth(s.handleCreateTemplateCategory))
+	mux.HandleFunc("POST /api/template-categories", s.withAdmin(s.handleCreateTemplateCategory))
 	mux.HandleFunc("DELETE /api/admin/template-categories/{id}", s.withAdmin(s.handleDeleteTemplateCategory))
 	mux.HandleFunc("PUT /api/admin/template-categories/order", s.withAdmin(s.handleReorderTemplateCategories))
 	mux.HandleFunc("GET /api/platform-settings", s.withAuth(s.handlePlatformSettings))
@@ -107,29 +111,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/shared-storages", s.withAuth(s.handleCreateSharedStorage))
 	mux.HandleFunc("PATCH /api/shared-storages/{id}", s.withAuth(s.handleUpdateSharedStorage))
 	mux.HandleFunc("DELETE /api/shared-storages/{id}", s.withAuth(s.handleDeleteSharedStorage))
-	mux.HandleFunc("GET /api/unit-shared-storages", s.withAuth(s.handleListUnitSharedStorages))
-	mux.HandleFunc("POST /api/unit-shared-storages", s.withAuth(s.handleCreateUnitSharedStorage))
-	mux.HandleFunc("PATCH /api/unit-shared-storages/{id}", s.withAuth(s.handleUpdateUnitSharedStorage))
-	mux.HandleFunc("DELETE /api/unit-shared-storages/{id}", s.withAuth(s.handleDeleteUnitSharedStorage))
-
-	mux.HandleFunc("GET /api/units/{id}", s.withAuth(s.handleGetUnit))
-	mux.HandleFunc("GET /api/units/{id}/members", s.withAuth(s.handleListMembers))
-	mux.HandleFunc("POST /api/units/{id}/members", s.withAuth(s.handleCreateMember))
-	mux.HandleFunc("PATCH /api/units/{id}/members/{uid}", s.withAuth(s.handleUpdateMember))
-	mux.HandleFunc("DELETE /api/units/{id}/members/{uid}", s.withAuth(s.handleDeleteMember))
-	mux.HandleFunc("GET /api/units/{id}/environments", s.withAuth(s.handleListUnitEnvironments))
-	mux.HandleFunc("GET /api/units/{id}/templates", s.withAuth(s.handleListUnitTemplates))
-	mux.HandleFunc("POST /api/units/{id}/templates", s.withAuth(s.handleCreateUnitTemplate))
-	mux.HandleFunc("PATCH /api/units/{id}/templates/{tid}", s.withAuth(s.handleUpdateUnitTemplate))
-	mux.HandleFunc("DELETE /api/units/{id}/templates/{tid}", s.withAuth(s.handleDeleteUnitTemplate))
+	mux.HandleFunc("GET /api/public-storages", s.withAuth(s.handleListPublicStorages))
+	mux.HandleFunc("POST /api/public-storages", s.withAdmin(s.handleCreatePublicStorage))
+	mux.HandleFunc("PATCH /api/public-storages/{id}", s.withAdmin(s.handleUpdatePublicStorage))
+	mux.HandleFunc("DELETE /api/public-storages/{id}", s.withAdmin(s.handleDeletePublicStorage))
 
 	mux.HandleFunc("GET /api/admin/overview", s.withAdmin(s.handleOverview))
 	mux.HandleFunc("GET /api/admin/settings", s.withAdmin(s.handleGetSettings))
 	mux.HandleFunc("PUT /api/admin/settings", s.withAdmin(s.handleUpdateSettings))
-	mux.HandleFunc("GET /api/admin/units", s.withAdmin(s.handleListUnits))
-	mux.HandleFunc("POST /api/admin/units", s.withAdmin(s.handleCreateUnit))
-	mux.HandleFunc("PATCH /api/admin/units/{id}", s.withAdmin(s.handleUpdateUnit))
-	mux.HandleFunc("DELETE /api/admin/units/{id}", s.withAdmin(s.handleDeleteUnit))
 	mux.HandleFunc("GET /api/admin/users", s.withAdmin(s.handleListUsers))
 	mux.HandleFunc("POST /api/admin/users", s.withAdmin(s.handleCreateUser))
 	mux.HandleFunc("PATCH /api/admin/users/{id}", s.withAdmin(s.handleUpdateUser))
@@ -207,19 +196,16 @@ func scopesForWrite(method, path string) []string {
 			return []string{"environments", "overview", "env"}
 		}
 	}
-	if strings.HasPrefix(path, "/api/shared-storages") || strings.HasPrefix(path, "/api/unit-shared-storages") {
-		return []string{"storages", "overview", "unit", "units", "environments", "env"}
+	if strings.HasPrefix(path, "/api/shared-storages") || strings.HasPrefix(path, "/api/public-storages") {
+		return []string{"storages", "overview", "environments", "env"}
 	}
 	switch {
-	// 团队成员/团队本身 → 团队详情 + 概览 + 团队列表
-	case strings.HasPrefix(path, "/api/units/") ||
-		strings.HasPrefix(path, "/api/admin/units"):
-		if strings.Contains(path, "/templates") {
-			return []string{"templates", "unit", "units", "overview"}
-		}
-		return []string{"unit", "units", "overview"}
+	case strings.HasPrefix(path, "/api/personal-templates"):
+		return []string{"templates", "images"}
 	// 模板管理
-	case strings.HasPrefix(path, "/api/admin/templates"):
+	case strings.HasPrefix(path, "/api/admin/templates"),
+		path == "/api/template-categories",
+		strings.HasPrefix(path, "/api/admin/template-categories"):
 		return []string{"templates", "images"}
 	// 自定义镜像
 	case strings.HasPrefix(path, "/api/custom-images"):
@@ -232,6 +218,21 @@ func scopesForWrite(method, path string) []string {
 		return []string{"settings", "overview"}
 	}
 	return nil
+}
+
+func (s *Server) platformLimitsOrInit(r *http.Request) (models.PlatformLimits, error) {
+	limits, err := s.db.GetPlatformLimits(r.Context())
+	if err != nil {
+		return limits, err
+	}
+	if limits.CPUMilli <= 0 && limits.MemMi <= 0 {
+		_, cpu, mem, err := s.kube.NodeCapacity(r.Context())
+		if err != nil {
+			return limits, err
+		}
+		return s.db.InitPlatformLimitsIfEmpty(r.Context(), cpu, mem, s.cfg.PlatformStorageGi)
+	}
+	return limits, nil
 }
 
 // ---------- middleware ----------
@@ -316,30 +317,8 @@ func pathID(r *http.Request, name string) (int64, error) {
 	return id, nil
 }
 
-func (s *Server) unitAccess(r *http.Request, u *models.User, unitID int64) (*models.Membership, error) {
-	if u.IsPlatformAdmin {
-		return nil, nil
-	}
-	m, err := s.db.GetMembership(r.Context(), unitID, u.ID)
-	if err != nil {
-		return nil, errors.New("无权访问该团队")
-	}
-	return m, nil
-}
-
-func (s *Server) isUnitAdmin(r *http.Request, u *models.User, unitID int64) bool {
-	if u.IsPlatformAdmin {
-		return true
-	}
-	m, err := s.db.GetMembership(r.Context(), unitID, u.ID)
-	return err == nil && m.Role == "unit_admin"
-}
-
 func (s *Server) envAccess(r *http.Request, u *models.User, env *models.Environment) bool {
-	if u.IsPlatformAdmin || env.UserID == u.ID {
-		return true
-	}
-	return s.isUnitAdmin(r, u, env.UnitID)
+	return u.IsPlatformAdmin || env.UserID == u.ID
 }
 
 // ---------- auth handlers ----------
@@ -428,12 +407,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, u *models.User) {
-	memberships, err := s.db.ListUserMemberships(r.Context(), u.ID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"user": u, "memberships": memberships})
+	writeJSON(w, http.StatusOK, map[string]any{"user": u})
 }
 
 func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request, u *models.User) {

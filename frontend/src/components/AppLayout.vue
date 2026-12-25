@@ -20,18 +20,11 @@
           <el-icon><FolderOpened /></el-icon><span>共享存储</span>
         </el-menu-item>
 
-        <template v-if="auth.unitAdminUnits.length">
-          <div class="menu-group">团队管理</div>
-          <el-menu-item v-for="m in auth.unitAdminUnits" :key="m.unit_id" :index="`/unit/${m.unit_id}`">
-            <el-icon><OfficeBuilding /></el-icon><span>{{ m.unit_name }}</span>
+        <template v-if="!auth.isAdmin">
+          <el-menu-item index="/personal-templates">
+            <el-icon><Collection /></el-icon><span>我的模板</span>
           </el-menu-item>
-          <el-menu-item v-if="!auth.isAdmin" index="/unit-storages">
-            <el-icon><FolderOpened /></el-icon><span>共享存储(团队)</span>
-          </el-menu-item>
-          <el-menu-item v-if="!auth.isAdmin" index="/unit-templates">
-            <el-icon><Collection /></el-icon><span>本团队模板</span>
-          </el-menu-item>
-          <el-menu-item v-if="!auth.isAdmin" index="/images">
+          <el-menu-item index="/images">
             <el-icon><Box /></el-icon><span>自定义镜像</span>
           </el-menu-item>
         </template>
@@ -41,8 +34,11 @@
           <el-menu-item index="/environments">
             <el-icon><Monitor /></el-icon><span>科研环境</span>
           </el-menu-item>
-          <el-menu-item index="/units">
-            <el-icon><OfficeBuilding /></el-icon><span>研发团队</span>
+          <el-menu-item index="/storages">
+            <el-icon><FolderOpened /></el-icon><span>共享存储</span>
+          </el-menu-item>
+          <el-menu-item index="/public-storages">
+            <el-icon><FolderOpened /></el-icon><span>公共共享存储</span>
           </el-menu-item>
           <el-menu-item index="/users">
             <el-icon><User /></el-icon><span>用户管理</span>
@@ -73,7 +69,7 @@
             <div>
               <div style="font-size: 13px; font-weight: 600">{{ auth.user?.display_name || auth.user?.username }}</div>
               <div class="small muted">
-                {{ auth.isAdmin ? '平台管理员' : (auth.unitAdminUnits.length ? '团队管理员' : '科研人员') }}
+                {{ auth.isAdmin ? '系统管理员' : '研发人员' }}
               </div>
             </div>
             <el-icon><ArrowDown /></el-icon>
@@ -106,6 +102,7 @@ const appVersion = ref('')
 
 onMounted(async () => {
   connectEvents()
+  auth.fetchMe().catch(() => {})
   try {
     const data = await api.get('/version')
     appVersion.value = data.version || 'dev'
@@ -119,12 +116,10 @@ const titles = {
   dashboard: '工作台',
   environments: '科研环境',
   storages: '共享存储',
-  unit: '团队管理',
-  units: '研发团队管理',
+  'public-storages': '公共共享存储',
   users: '用户管理',
   templates: '容器模板',
-  'unit-templates': '本团队模板',
-  'unit-storages': '共享存储(团队)',
+  'personal-templates': '我的模板',
   images: '自定义镜像',
   settings: '平台设置',
   'audit-logs': '审计日志',

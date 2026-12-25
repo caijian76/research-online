@@ -13,7 +13,9 @@ type Config struct {
 	JWTSecret          string
 	SecretKey          string
 	PublicHost         string
+	WorkspaceNamespace string
 	UnitNSPrefix       string
+	MigrationHelperImage string
 	StorageClass       string
 	SharedStorageClass string
 	AdminUsername      string
@@ -83,8 +85,10 @@ func Load() Config {
 		DatabaseURL:        getenv("DATABASE_URL", "postgres://research:research@localhost:5432/research?sslmode=disable"),
 		JWTSecret:          getenv("JWT_SECRET", "research-platform-dev-jwt-secret-change-me"),
 		SecretKey:          getenv("SECRET_KEY", ""),
-		PublicHost:         getenv("PUBLIC_HOST", ""),
-		UnitNSPrefix:       getenv("UNIT_NS_PREFIX", "research-unit-"),
+		PublicHost:           getenv("PUBLIC_HOST", ""),
+		WorkspaceNamespace:   getenv("WORKSPACE_NAMESPACE", "research-platform"),
+		UnitNSPrefix:         getenv("UNIT_NS_PREFIX", "research-unit-"),
+		MigrationHelperImage: getenv("MIGRATION_HELPER_IMAGE", "registry.cn-hangzhou.aliyuncs.com/jackc/ubuntu-24-allinone:v0.4.3"),
 		StorageClass:       getenv("STORAGE_CLASS", "rook-ceph-block"),
 		SharedStorageClass: getenv("SHARED_STORAGE_CLASS", "rook-cephfs"),
 		AdminUsername:      getenv("ADMIN_USERNAME", "admin"),

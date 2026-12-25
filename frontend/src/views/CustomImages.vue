@@ -3,7 +3,11 @@
     <div class="page-header">
       <div>
         <h2 class="page-title">自定义镜像</h2>
-        <p class="page-sub">从环境的已就绪快照制作完整独立镜像，保存到本地私有仓库；镜像可被容器模板引用</p>
+        <p class="page-sub">
+          {{ auth.isAdmin
+            ? '管理全部自定义镜像，可从任意环境的已就绪快照制作镜像；镜像可被模板引用'
+            : '从自己的环境已就绪快照制作自定义镜像；制作后可绑定到自己的个人模板' }}
+        </p>
       </div>
       <el-button v-if="canCreate" type="primary" @click="openCreate"><el-icon><Plus /></el-icon>&nbsp;从快照制作镜像</el-button>
     </div>
@@ -93,10 +97,10 @@
             </el-option>
           </el-select>
           <div v-if="!loadingSources && !filteredSources.length" class="tpl-hint hint-warn" style="margin-top: 6px">
-            {{ form.template_id ? '该模板下暂无' : '本团队暂无' }}已就绪的 RootPV 环境快照。请先停止环境并创建快照。
+            {{ form.template_id ? '该模板下暂无' : '暂无可选' }}已就绪的 RootPV 环境快照。请先停止环境并创建快照。
           </div>
           <div v-if="selectedSource" class="source-card">
-            <div>来源环境：<b>{{ selectedSource.env_name }}</b>（{{ selectedSource.unit_name || '-' }} / {{ selectedSource.username || '-' }}）</div>
+            <div>来源环境：<b>{{ selectedSource.env_name }}</b>（{{ selectedSource.username || '-' }}）</div>
             <div>来源模板：{{ selectedSource.template_name || '模板已删除' }}<span v-if="!enabledTemplateIds.has(selectedSource.template_id)" class="hint-warn">（已停用或已删除，不影响制作）</span></div>
             <div>快照时间：{{ fmtTime(selectedSource.created_at) }} · 大小：{{ giB(selectedSource.size_bytes) }}</div>
             <div class="mono small break">基础镜像：{{ selectedSource.image }}</div>
@@ -156,7 +160,7 @@ import { useAuth } from '@/stores/auth'
 import { gi, fmtTime } from '@/utils'
 
 const auth = useAuth()
-const canCreate = computed(() => !auth.isAdmin && auth.unitAdminUnits.length > 0)
+const canCreate = computed(() => true)
 const images = ref([])
 const excludedDirs = ['/tmp', '/run', '/dev', '/proc', '/sys', '/var/tmp', '/var/log', '/var/cache', '/root/.ssh', '/root/.cache', '/lost+found']
 const excludedFiles = ['/root/.bash_history', '/root/.zsh_history', '/etc/hostname', '/etc/hosts', '/etc/resolv.conf', '/etc/ssh/ssh_host_*']

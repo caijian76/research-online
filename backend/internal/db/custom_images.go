@@ -14,13 +14,13 @@ import (
 
 var ErrTagUsed = errors.New("tag already used")
 
-const customImageCols = `c.id,c.name,c.description,c.repository,c.tag,c.status,c.base_image_ref,c.base_image_digest,c.architecture,c.manifest_digest,c.config_digest,c.layer_digest,c.compressed_size,c.uncompressed_size,c.source_snapshot_id,c.source_snapshot_name,c.source_env_id,c.source_env_name,c.source_env_namespace,c.source_env_pod_name,c.source_template_id,c.source_template_name,c.owner_unit_id,COALESCE(u.name,''),c.created_by,c.created_by_name,c.created_at,c.started_at,c.finished_at,c.build_job_namespace,c.build_job_name,c.build_pvc_name,c.error,c.retired_at,c.retired_by_name,c.purged_at,c.purged_by_name,(SELECT count(*) FROM templates t WHERE t.custom_image_id=c.id),(SELECT count(*) FROM environments e WHERE e.custom_image_id=c.id)`
+const customImageCols = `c.id,c.name,c.description,c.repository,c.tag,c.status,c.base_image_ref,c.base_image_digest,c.architecture,c.manifest_digest,c.config_digest,c.layer_digest,c.compressed_size,c.uncompressed_size,c.source_snapshot_id,c.source_snapshot_name,c.source_env_id,c.source_env_name,c.source_env_namespace,c.source_env_pod_name,c.source_template_id,c.source_template_name,c.created_by,c.created_by_name,c.created_at,c.started_at,c.finished_at,c.build_job_namespace,c.build_job_name,c.build_pvc_name,c.error,c.retired_at,c.retired_by_name,c.purged_at,c.purged_by_name,(SELECT count(*) FROM templates t WHERE t.custom_image_id=c.id),(SELECT count(*) FROM environments e WHERE e.custom_image_id=c.id)`
 
-const customImageFrom = ` FROM custom_images c LEFT JOIN units u ON u.id=c.owner_unit_id`
+const customImageFrom = ` FROM custom_images c`
 
 func scanCustomImage(row pgx.Row) (*models.CustomImage, error) {
 	var c models.CustomImage
-	err := row.Scan(&c.ID, &c.Name, &c.Description, &c.Repository, &c.Tag, &c.Status, &c.BaseImageRef, &c.BaseImageDigest, &c.Architecture, &c.ManifestDigest, &c.ConfigDigest, &c.LayerDigest, &c.CompressedSize, &c.UncompressedSize, &c.SourceSnapshotID, &c.SourceSnapshotName, &c.SourceEnvID, &c.SourceEnvName, &c.SourceEnvNamespace, &c.SourceEnvPodName, &c.SourceTemplateID, &c.SourceTemplateName, &c.OwnerUnitID, &c.OwnerUnitName, &c.CreatedBy, &c.CreatedByName, &c.CreatedAt, &c.StartedAt, &c.FinishedAt, &c.BuildJobNamespace, &c.BuildJobName, &c.BuildPVCName, &c.Error, &c.RetiredAt, &c.RetiredByName, &c.PurgedAt, &c.PurgedByName, &c.TemplateRefs, &c.EnvRefs)
+	err := row.Scan(&c.ID, &c.Name, &c.Description, &c.Repository, &c.Tag, &c.Status, &c.BaseImageRef, &c.BaseImageDigest, &c.Architecture, &c.ManifestDigest, &c.ConfigDigest, &c.LayerDigest, &c.CompressedSize, &c.UncompressedSize, &c.SourceSnapshotID, &c.SourceSnapshotName, &c.SourceEnvID, &c.SourceEnvName, &c.SourceEnvNamespace, &c.SourceEnvPodName, &c.SourceTemplateID, &c.SourceTemplateName, &c.CreatedBy, &c.CreatedByName, &c.CreatedAt, &c.StartedAt, &c.FinishedAt, &c.BuildJobNamespace, &c.BuildJobName, &c.BuildPVCName, &c.Error, &c.RetiredAt, &c.RetiredByName, &c.PurgedAt, &c.PurgedByName, &c.TemplateRefs, &c.EnvRefs)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -43,11 +43,11 @@ func (d *DB) CreateCustomImage(ctx context.Context, c *models.CustomImage) (*mod
 	defer tx.Rollback(ctx)
 	var id int64
 	err = tx.QueryRow(ctx, `INSERT INTO custom_images
-		(name,description,repository,tag,status,base_image_ref,base_image_digest,architecture,source_snapshot_id,source_snapshot_name,source_env_id,source_env_name,source_env_namespace,source_env_pod_name,source_template_id,source_template_name,owner_unit_id,created_by,created_by_name)
-		VALUES ($1,$2,$3,$4,'queued',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`,
+		(name,description,repository,tag,status,base_image_ref,base_image_digest,architecture,source_snapshot_id,source_snapshot_name,source_env_id,source_env_name,source_env_namespace,source_env_pod_name,source_template_id,source_template_name,created_by,created_by_name)
+		VALUES ($1,$2,$3,$4,'queued',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
 		c.Name, c.Description, c.Repository, c.Tag, c.BaseImageRef, c.BaseImageDigest, c.Architecture,
 		c.SourceSnapshotID, c.SourceSnapshotName, c.SourceEnvID, c.SourceEnvName, c.SourceEnvNamespace, c.SourceEnvPodName,
-		c.SourceTemplateID, c.SourceTemplateName, c.OwnerUnitID, c.CreatedBy, c.CreatedByName).Scan(&id)
+		c.SourceTemplateID, c.SourceTemplateName, c.CreatedBy, c.CreatedByName).Scan(&id)
 	if err != nil {
 		return nil, err
 	}
@@ -69,15 +69,12 @@ func (d *DB) GetCustomImage(ctx context.Context, id int64) (*models.CustomImage,
 	return scanCustomImage(d.pool.QueryRow(ctx, `SELECT `+customImageCols+customImageFrom+` WHERE c.id=$1`, id))
 }
 
-func (d *DB) ListCustomImages(ctx context.Context, all bool, unitIDs []int64, status string) ([]models.CustomImage, error) {
+func (d *DB) ListCustomImages(ctx context.Context, all bool, userID int64, status string) ([]models.CustomImage, error) {
 	q := `SELECT ` + customImageCols + customImageFrom + ` WHERE 1=1`
 	args := []any{}
 	if !all {
-		if len(unitIDs) == 0 {
-			return []models.CustomImage{}, nil
-		}
-		args = append(args, unitIDs)
-		q += fmt.Sprintf(" AND c.owner_unit_id = ANY($%d)", len(args))
+		args = append(args, userID)
+		q += fmt.Sprintf(" AND c.created_by=$%d", len(args))
 	}
 	if status != "" {
 		args = append(args, status)
@@ -247,12 +244,6 @@ func (d *DB) CountActiveBuildsBySnapshot(ctx context.Context, snapshotID int64) 
 	return n, err
 }
 
-func (d *DB) CountCustomImagesByUnit(ctx context.Context, unitID int64) (int, error) {
-	var n int
-	err := d.pool.QueryRow(ctx, `SELECT count(*) FROM custom_images WHERE owner_unit_id=$1 AND status<>'purged'`, unitID).Scan(&n)
-	return n, err
-}
-
 func (d *DB) CountOtherCustomImagesByDigest(ctx context.Context, repository, manifestDigest string, excludeID int64) (int, error) {
 	var n int
 	err := d.pool.QueryRow(ctx, `SELECT count(*) FROM custom_images WHERE repository=$1 AND manifest_digest=$2 AND id<>$3 AND status<>'purged'`,
@@ -266,14 +257,14 @@ func (d *DB) CountActiveBuildsByEnv(ctx context.Context, envID int64) (int, erro
 	return n, err
 }
 
-const sourceSnapshotCols = `s.id,s.name,s.description,s.k8s_name,s.status,s.size_bytes,s.created_at,e.id,e.name,e.pod_name,e.pvc_name,e.namespace,e.unit_id,COALESCE(u.name,''),e.user_id,COALESCE(usr.username,''),e.template_id,COALESCE(t.name,''),COALESCE(NULLIF(e.image_pinned,''),e.image),e.rootpv,(SELECT count(*) FROM custom_images c WHERE c.source_snapshot_id=s.id AND c.status IN ('queued','preparing','building','verifying'))`
+const sourceSnapshotCols = `s.id,s.name,s.description,s.k8s_name,s.status,s.size_bytes,s.created_at,e.id,e.name,e.pod_name,e.pvc_name,e.namespace,e.user_id,COALESCE(usr.username,''),e.template_id,COALESCE(t.name,''),COALESCE(NULLIF(e.image_pinned,''),e.image),e.rootpv,(SELECT count(*) FROM custom_images c WHERE c.source_snapshot_id=s.id AND c.status IN ('queued','preparing','building','verifying'))`
 
-const sourceSnapshotFrom = ` FROM snapshots s JOIN environments e ON e.id=s.env_id LEFT JOIN units u ON u.id=e.unit_id LEFT JOIN users usr ON usr.id=e.user_id LEFT JOIN templates t ON t.id=e.template_id`
+const sourceSnapshotFrom = ` FROM snapshots s JOIN environments e ON e.id=s.env_id LEFT JOIN users usr ON usr.id=e.user_id LEFT JOIN templates t ON t.id=e.template_id`
 
 func scanSourceSnapshot(row pgx.Row) (*models.SourceSnapshot, error) {
 	var s models.SourceSnapshot
 	err := row.Scan(&s.SnapshotID, &s.SnapshotName, &s.Description, &s.K8sName, &s.Status, &s.SizeBytes, &s.CreatedAt,
-		&s.EnvID, &s.EnvName, &s.PodName, &s.PVCName, &s.Namespace, &s.UnitID, &s.UnitName, &s.UserID, &s.Username, &s.TemplateID, &s.TemplateName, &s.Image, &s.RootPV, &s.ActiveBuilds)
+		&s.EnvID, &s.EnvName, &s.PodName, &s.PVCName, &s.Namespace, &s.UserID, &s.Username, &s.TemplateID, &s.TemplateName, &s.Image, &s.RootPV, &s.ActiveBuilds)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -294,15 +285,12 @@ func scanSourceSnapshot(row pgx.Row) (*models.SourceSnapshot, error) {
 	return &s, nil
 }
 
-func (d *DB) ListSourceSnapshots(ctx context.Context, all bool, unitIDs []int64) ([]models.SourceSnapshot, error) {
+func (d *DB) ListSourceSnapshots(ctx context.Context, all bool, userID int64) ([]models.SourceSnapshot, error) {
 	q := `SELECT ` + sourceSnapshotCols + sourceSnapshotFrom + ` WHERE s.status='ready'`
 	args := []any{}
 	if !all {
-		if len(unitIDs) == 0 {
-			return []models.SourceSnapshot{}, nil
-		}
-		args = append(args, unitIDs)
-		q += fmt.Sprintf(" AND e.unit_id = ANY($%d)", len(args))
+		args = append(args, userID)
+		q += fmt.Sprintf(" AND e.user_id=$%d", len(args))
 	}
 	q += ` ORDER BY s.id DESC`
 	rows, err := d.pool.Query(ctx, q, args...)
@@ -323,4 +311,18 @@ func (d *DB) ListSourceSnapshots(ctx context.Context, all bool, unitIDs []int64)
 
 func (d *DB) GetSourceSnapshot(ctx context.Context, snapshotID int64) (*models.SourceSnapshot, error) {
 	return scanSourceSnapshot(d.pool.QueryRow(ctx, `SELECT `+sourceSnapshotCols+sourceSnapshotFrom+` WHERE s.id=$1`, snapshotID))
+}
+
+func (d *DB) CountActiveCustomImageBuilds(ctx context.Context) (int, error) {
+	var n int
+	err := d.pool.QueryRow(ctx, `SELECT count(*) FROM custom_images WHERE status IN ('queued','preparing','building','verifying')`).Scan(&n)
+	return n, err
+}
+
+func (d *DB) UpdateCustomImageNamespaces(ctx context.Context, oldNS, newNS string) error {
+	_, err := d.pool.Exec(ctx, `UPDATE custom_images
+		SET source_env_namespace=CASE WHEN source_env_namespace=$1 THEN $2 ELSE source_env_namespace END,
+		    build_job_namespace=CASE WHEN build_job_namespace=$1 THEN $2 ELSE build_job_namespace END
+		WHERE source_env_namespace=$1 OR build_job_namespace=$1`, oldNS, newNS)
+	return err
 }
