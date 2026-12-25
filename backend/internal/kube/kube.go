@@ -343,17 +343,13 @@ func (c *Client) EnsureWorkspaceNamespace(ctx context.Context, namespace string,
 		buildReserveCPUMilli = int64(2000)
 		buildReserveMemMi    = int64(2048)
 	)
-	buildReserveStorageGi := storageGi
 	quota := &corev1.ResourceQuota{
 		ObjectMeta: metav1.ObjectMeta{Name: QuotaName, Namespace: namespace, Labels: labels},
 		Spec: corev1.ResourceQuotaSpec{Hard: corev1.ResourceList{
-			corev1.ResourceRequestsCPU:            *resource.NewMilliQuantity(cpuMilli+buildReserveCPUMilli, resource.DecimalSI),
-			corev1.ResourceRequestsMemory:         *resource.NewQuantity((memMi+buildReserveMemMi)*1024*1024, resource.BinarySI),
-			corev1.ResourceLimitsCPU:              *resource.NewMilliQuantity(cpuMilli+buildReserveCPUMilli, resource.DecimalSI),
-			corev1.ResourceLimitsMemory:           *resource.NewQuantity((memMi+buildReserveMemMi)*1024*1024, resource.BinarySI),
-			corev1.ResourceRequestsStorage:        *resource.NewQuantity((storageGi+buildReserveStorageGi)*1024*1024*1024, resource.BinarySI),
-			corev1.ResourcePersistentVolumeClaims: *resource.NewQuantity(200, resource.DecimalSI),
-			corev1.ResourcePods:                   *resource.NewQuantity(200, resource.DecimalSI),
+			corev1.ResourceRequestsCPU:    *resource.NewMilliQuantity(cpuMilli+buildReserveCPUMilli, resource.DecimalSI),
+			corev1.ResourceRequestsMemory: *resource.NewQuantity((memMi+buildReserveMemMi)*1024*1024, resource.BinarySI),
+			corev1.ResourceLimitsCPU:      *resource.NewMilliQuantity(cpuMilli+buildReserveCPUMilli, resource.DecimalSI),
+			corev1.ResourceLimitsMemory:   *resource.NewQuantity((memMi+buildReserveMemMi)*1024*1024, resource.BinarySI),
 		}},
 	}
 	if err := c.applyQuota(ctx, quota); err != nil {
@@ -429,17 +425,13 @@ func (c *Client) EnsureUnitNamespace(ctx context.Context, name, slug, namespace 
 		buildReserveCPUMilli = int64(2000)
 		buildReserveMemMi    = int64(2048)
 	)
-	buildReserveStorageGi := storageGi
 	quota := &corev1.ResourceQuota{
 		ObjectMeta: metav1.ObjectMeta{Name: QuotaName, Namespace: namespace, Labels: labels},
 		Spec: corev1.ResourceQuotaSpec{Hard: corev1.ResourceList{
-			corev1.ResourceRequestsCPU:            *resource.NewMilliQuantity(cpuMilli+buildReserveCPUMilli, resource.DecimalSI),
-			corev1.ResourceRequestsMemory:         *resource.NewQuantity((memMi+buildReserveMemMi)*1024*1024, resource.BinarySI),
-			corev1.ResourceLimitsCPU:              *resource.NewMilliQuantity(cpuMilli+buildReserveCPUMilli, resource.DecimalSI),
-			corev1.ResourceLimitsMemory:           *resource.NewQuantity((memMi+buildReserveMemMi)*1024*1024, resource.BinarySI),
-			corev1.ResourceRequestsStorage:        *resource.NewQuantity((storageGi+buildReserveStorageGi)*1024*1024*1024, resource.BinarySI),
-			corev1.ResourcePersistentVolumeClaims: *resource.NewQuantity(54, resource.DecimalSI),
-			corev1.ResourcePods:                   *resource.NewQuantity(54, resource.DecimalSI),
+			corev1.ResourceRequestsCPU:    *resource.NewMilliQuantity(cpuMilli+buildReserveCPUMilli, resource.DecimalSI),
+			corev1.ResourceRequestsMemory: *resource.NewQuantity((memMi+buildReserveMemMi)*1024*1024, resource.BinarySI),
+			corev1.ResourceLimitsCPU:      *resource.NewMilliQuantity(cpuMilli+buildReserveCPUMilli, resource.DecimalSI),
+			corev1.ResourceLimitsMemory:   *resource.NewQuantity((memMi+buildReserveMemMi)*1024*1024, resource.BinarySI),
 		}},
 	}
 	if err := c.applyQuota(ctx, quota); err != nil {
