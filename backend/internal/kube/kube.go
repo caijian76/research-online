@@ -300,21 +300,25 @@ func (c *Client) NodeCapacity(ctx context.Context) ([]models.NodeInfo, int64, in
 		info := models.NodeInfo{Name: n.Name}
 		if cpu, ok := n.Status.Allocatable[corev1.ResourceCPU]; ok {
 			info.CPUMilli = cpu.MilliValue()
-			totalCPU += info.CPUMilli
 		}
 		if mem, ok := n.Status.Allocatable[corev1.ResourceMemory]; ok {
 			info.MemMi = mem.Value() / (1024 * 1024)
-			totalMem += info.MemMi
 		}
 		for _, cond := range n.Status.Conditions {
 			if cond.Type == corev1.NodeReady {
 				info.Ready = cond.Status == corev1.ConditionTrue
 			}
 		}
-		if _, ok := n.Labels["node-role.kubernetes.io/control-plane"]; ok {
+		_, isControlPlane := n.Labels["node-role.kubernetes.io/control-plane"]
+		_, isMaster := n.Labels["node-role.kubernetes.io/master"]
+		if isControlPlane || isMaster {
 			info.Role = "control-plane"
 		} else {
 			info.Role = "worker"
+		}
+		if info.Role != "control-plane" {
+			totalCPU += info.CPUMilli
+			totalMem += info.MemMi
 		}
 		out = append(out, info)
 	}
