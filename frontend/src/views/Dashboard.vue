@@ -108,9 +108,6 @@
         <div v-else class="quota-row">
           <div class="quota-head">
             <div><b>{{ auth.user?.display_name || auth.user?.username }}</b></div>
-            <div>
-              <el-button size="small" type="primary" plain @click="$router.push('/environments')">管理环境</el-button>
-            </div>
           </div>
           <div class="quota-bars">
             <div>
@@ -141,7 +138,7 @@
           </el-table-column>
           <el-table-column label="操作" width="100">
             <template #default>
-              <el-button link type="primary" @click="$router.push('/environments')">查看</el-button>
+              <el-button link type="primary" @click="$router.push(auth.isAdmin ? '/my-environments' : '/environments')">查看</el-button>
             </template>
           </el-table-column>
         </el-table>
