@@ -9,7 +9,9 @@ const routes = [
     component: () => import('@/components/AppLayout.vue'),
     children: [
       { path: '', name: 'dashboard', component: () => import('@/views/Dashboard.vue') },
+      { path: 'platform-dashboard', name: 'platform-dashboard', component: () => import('@/views/Dashboard.vue'), meta: { admin: true } },
       { path: 'environments', name: 'environments', component: () => import('@/views/Environments.vue') },
+      { path: 'my-environments', name: 'my-environments', component: () => import('@/views/Environments.vue') },
       { path: 'storages', name: 'storages', component: () => import('@/views/SharedStorages.vue') },
       { path: 'public-storages', name: 'public-storages', component: () => import('@/views/PublicStorages.vue'), meta: { admin: true } },
       { path: 'users', name: 'users', component: () => import('@/views/Users.vue'), meta: { admin: true } },

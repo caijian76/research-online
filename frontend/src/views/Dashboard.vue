@@ -2,14 +2,14 @@
   <div class="page">
     <div class="page-header">
       <div>
-        <h2 class="page-title">{{ auth.isAdmin ? '平台工作台' : '我的工作台' }}</h2>
+        <h2 class="page-title">{{ isPlatformView ? '平台工作台' : '我的工作台' }}</h2>
         <p class="page-sub">
-          {{ auth.isAdmin ? '集群资源、用户配额分配与环境运行概览' : '查看个人资源配额并快速进入科研环境' }}
+          {{ isPlatformView ? '集群资源、用户配额分配与环境运行概览' : '查看个人资源配额并快速进入科研环境' }}
         </p>
       </div>
     </div>
 
-    <template v-if="auth.isAdmin">
+    <template v-if="isPlatformView">
       <div class="stat-grid" v-loading="loading">
         <div class="stat-card">
           <div class="stat-icon"><Cpu /></div>
@@ -152,12 +152,15 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import api from '@/api'
 import { onEvent } from '@/ws'
 import { useAuth } from '@/stores/auth'
 import { cpuCores, memGiB, gi, pct, statusOf } from '@/utils'
 
 const auth = useAuth()
+const route = useRoute()
+const isPlatformView = computed(() => route.name === 'platform-dashboard')
 const loading = ref(false)
 const overview = ref({})
 const envs = ref([])
@@ -166,11 +169,11 @@ const runningCount = computed(() => envs.value.filter((e) => e.status === 'runni
 async function load(silent = false) {
   if (!silent) loading.value = true
   try {
-    if (auth.isAdmin) {
+    if (isPlatformView.value) {
       overview.value = await api.get('/admin/overview')
     } else {
       await auth.fetchMe()
-      envs.value = await api.get('/environments')
+      envs.value = await api.get('/environments', { params: { mine: 1 } })
     }
   } finally {
     if (!silent) loading.value = false

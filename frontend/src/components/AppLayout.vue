@@ -13,10 +13,10 @@
         <el-menu-item index="/">
           <el-icon><DataBoard /></el-icon><span>工作台</span>
         </el-menu-item>
-        <el-menu-item v-if="!auth.isAdmin" index="/environments">
+        <el-menu-item :index="auth.isAdmin ? '/my-environments' : '/environments'">
           <el-icon><Monitor /></el-icon><span>科研环境</span>
         </el-menu-item>
-        <el-menu-item v-if="!auth.isAdmin" index="/storages">
+        <el-menu-item index="/storages">
           <el-icon><FolderOpened /></el-icon><span>共享存储</span>
         </el-menu-item>
 
@@ -31,11 +31,11 @@
 
         <template v-if="auth.isAdmin">
           <div class="menu-group">平台管理</div>
-          <el-menu-item index="/environments">
-            <el-icon><Monitor /></el-icon><span>科研环境</span>
+          <el-menu-item index="/platform-dashboard">
+            <el-icon><DataBoard /></el-icon><span>平台工作台</span>
           </el-menu-item>
-          <el-menu-item index="/storages">
-            <el-icon><FolderOpened /></el-icon><span>共享存储</span>
+          <el-menu-item index="/environments">
+            <el-icon><Monitor /></el-icon><span>全部科研环境</span>
           </el-menu-item>
           <el-menu-item index="/public-storages">
             <el-icon><FolderOpened /></el-icon><span>公共共享存储</span>
@@ -63,24 +63,26 @@
     <div class="main">
       <header class="topbar">
         <div class="crumb">{{ pageTitle }}</div>
-        <el-dropdown @command="onCommand">
-          <div class="user-chip">
-            <div class="avatar">{{ initial }}</div>
-            <div>
-              <div style="font-size: 13px; font-weight: 600">{{ auth.user?.display_name || auth.user?.username }}</div>
-              <div class="small muted">
-                {{ auth.isAdmin ? '系统管理员' : '研发人员' }}
-              </div>
+        <div class="user-chip">
+          <div class="avatar">{{ initial }}</div>
+          <div class="user-meta">
+            <div class="user-name">{{ auth.user?.display_name || auth.user?.username }}</div>
+            <div class="user-role">
+              {{ auth.isAdmin ? '系统管理员' : '研发人员' }}
             </div>
-            <el-icon><ArrowDown /></el-icon>
           </div>
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item command="password">修改密码</el-dropdown-item>
-              <el-dropdown-item divided command="logout">退出登录</el-dropdown-item>
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
+          <el-dropdown trigger="click" @command="onCommand">
+            <button type="button" class="user-arrow" aria-label="打开用户菜单">
+              <el-icon><ArrowDown /></el-icon>
+            </button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="password">修改密码</el-dropdown-item>
+                <el-dropdown-item divided command="logout">退出登录</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+        </div>
       </header>
       <router-view />
     </div>
@@ -114,7 +116,9 @@ onBeforeUnmount(() => closeEvents())
 
 const titles = {
   dashboard: '工作台',
+  'platform-dashboard': '平台工作台',
   environments: '科研环境',
+  'my-environments': '科研环境',
   storages: '共享存储',
   'public-storages': '公共共享存储',
   users: '用户管理',
@@ -125,7 +129,10 @@ const titles = {
   'audit-logs': '审计日志',
   password: '修改密码'
 }
-const pageTitle = computed(() => titles[route.name] || '科研云平台(容器版)')
+const pageTitle = computed(() => {
+  if (route.name === 'environments' && auth.isAdmin) return '全部科研环境'
+  return titles[route.name] || '科研云平台(容器版)'
+})
 const initial = computed(() => (auth.user?.display_name || auth.user?.username || '?').slice(0, 1).toUpperCase())
 
 function onCommand(cmd) {
@@ -141,5 +148,49 @@ function onCommand(cmd) {
 <style scoped>
 .menu-group {
   color: #475569; font-size: 11px; padding: 16px 20px 6px; letter-spacing: 1px; text-transform: uppercase;
+}
+.user-chip {
+  cursor: default;
+}
+.topbar :deep(.el-dropdown .el-tooltip__trigger),
+.topbar :deep(.el-dropdown [tabindex]),
+.topbar :deep(.el-dropdown [tabindex]:focus-visible),
+.user-arrow {
+  outline: none;
+}
+.user-arrow {
+  border: none;
+  background: transparent;
+  color: #6b7280;
+  padding: 4px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.user-arrow:hover {
+  background: #f3f4f6;
+  color: #374151;
+}
+.user-arrow:focus-visible {
+  background: #f3f4f6;
+  box-shadow: 0 0 0 2px #e5e7eb;
+}
+.user-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  line-height: 1.25;
+}
+.user-name {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.user-role {
+  font-size: 12px;
+  line-height: 1.25;
+  color: #6b7280;
 }
 </style>

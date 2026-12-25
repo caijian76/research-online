@@ -258,7 +258,7 @@ func (s *Server) envView(r *http.Request, e *models.Environment, includeSecrets 
 
 func (s *Server) handleListEnvironments(w http.ResponseWriter, r *http.Request, u *models.User) {
 	userID := int64(0)
-	if !u.IsPlatformAdmin {
+	if !u.IsPlatformAdmin || r.URL.Query().Get("mine") == "1" {
 		userID = u.ID
 	}
 	all, err := s.db.ListEnvironmentsWithNames(r.Context(), userID)

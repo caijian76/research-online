@@ -4,7 +4,7 @@
       <div>
         <h2 class="page-title">共享存储</h2>
         <p class="page-sub">
-          创建 ReadWriteMany 个人共享存储，可在您的多个科研环境中同时挂载同一份数据；公共共享存储由系统管理员维护。
+          创建个人共享存储，可在您的多个科研环境中同时挂载同一份数据。
         </p>
       </div>
       <div>

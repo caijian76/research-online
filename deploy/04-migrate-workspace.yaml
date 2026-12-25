@@ -19,7 +19,7 @@ spec:
       containers:
         - name: migrate
           # 与 deploy/03-backend.yaml 保持同一版本镜像
-          image: ghcr.io/caijian76/research-online:0.9.0
+          image: ghcr.io/caijian76/research-online:0.9.1
           imagePullPolicy: IfNotPresent
           args:
             # 首次执行请先确认 dry-run 输出，再把 -migrate-dry-run 移除；

@@ -523,6 +523,27 @@ onBeforeUnmount(() => { offEvents(); offImages() })
 
 <style scoped>
 .tpl-filter { margin-bottom: 12px; }
+.tpl-filter :deep(.el-radio-group) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tpl-filter :deep(.el-radio-button) {
+  margin-left: 0;
+}
+.tpl-filter :deep(.el-radio-button__inner) {
+  border-left: 1px solid var(--el-border-color);
+  border-radius: 6px;
+  box-shadow: none;
+}
+.tpl-filter :deep(.el-radio-button__inner:hover) {
+  color: var(--el-color-primary);
+  border-color: var(--el-color-primary-light-5);
+}
+.tpl-filter :deep(.el-radio-button__original-radio:checked + .el-radio-button__inner) {
+  border-color: var(--el-color-primary);
+  box-shadow: none;
+}
 .unit-tpl-toolbar { display: flex; align-items: center; justify-content: flex-end; gap: 16px; margin-bottom: 12px; }
 .unit { margin-left: 8px; color: #6b7280; font-size: 13px; }
 .desc-cell {

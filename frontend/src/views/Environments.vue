@@ -2,13 +2,13 @@
   <div class="page">
     <div class="page-header">
       <div>
-        <h2 class="page-title">科研环境</h2>
+        <h2 class="page-title">{{ allEnvironments ? '全部科研环境' : '科研环境' }}</h2>
         <p class="page-sub">
-          {{ auth.isAdmin ? '平台内全部科研环境，可查看、运维与创建自己的环境' : '基于容器模板创建并管理自己的科研环境' }}
+          {{ allEnvironments ? '平台内全部科研环境，可进行查看、运维等操作' : '基于容器模板创建并管理自己的科研环境' }}
         </p>
       </div>
       <div>
-        <el-button type="primary" @click="openCreate"><el-icon><Plus /></el-icon>&nbsp;新建环境</el-button>
+        <el-button v-if="!allEnvironments" type="primary" @click="openCreate"><el-icon><Plus /></el-icon>&nbsp;新建环境</el-button>
       </div>
     </div>
 
@@ -195,6 +195,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import api from '@/api'
 import { onEvent } from '@/ws'
@@ -203,6 +204,9 @@ import { SERVICE_PW_RE, cpuCores, memGiB, gi, validateSharedMountPath, sharedSto
 import EnvTable from '@/components/EnvTable.vue'
 
 const auth = useAuth()
+const route = useRoute()
+const mineOnly = computed(() => route.name === 'my-environments')
+const allEnvironments = computed(() => auth.isAdmin && !mineOnly.value)
 const envs = ref([])
 const templates = ref([])
 const categories = ref([])
@@ -337,7 +341,7 @@ const memHint = computed(() => {
 async function load(silent = false) {
   if (!silent) loading.value = true
   try {
-    envs.value = await api.get('/environments')
+    envs.value = await api.get('/environments', mineOnly.value ? { params: { mine: 1 } } : undefined)
   } finally {
     if (!silent) loading.value = false
   }

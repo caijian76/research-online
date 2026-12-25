@@ -4,7 +4,7 @@
       <div>
         <h2 class="page-title">公共共享存储</h2>
         <p class="page-sub">
-          创建平台级 ReadWriteMany 共享存储；管理员可在环境中读写挂载，研发人员只能只读挂载。容量计入平台存储上限。
+          创建平台级共享存储；管理员可在环境中读写挂载，研发人员只能只读挂载。容量计入平台存储上限。
         </p>
       </div>
       <el-button type="primary" @click="openCreate">
