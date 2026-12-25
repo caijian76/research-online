@@ -168,7 +168,7 @@ make release   # 构建并部署
 3. 构建后端镜像 `research-platform-backend:1.0.0`；
 4. 通过 `podman save` + `ctr images import` 导入后端镜像到 Kubernetes containerd，并补打 `docker.io/library/research-platform-backend:1.0.0` 标签。
 
-> 自定义镜像构建器镜像不再由本地脚本构建/推送；它与后端一样由 `.github/workflows/release-image.yml` 在打 tag 或发布 Release 时构建并推送到 `ghcr.io/caijian76/research-platform-image-builder`，使用与后端完全相同的版本 tag 规则。
+> 自定义镜像构建器镜像不再由本地脚本构建/推送；它与后端一样由 `.github/workflows/release-image.yml` 在打 tag 或发布 Release 时构建并推送到 `ghcr.io/caijian76/research-online-image-builder`，使用与后端完全相同的版本 tag 规则。
 
 > 构建过程使用 `TMPDIR=/var/tmp`，避免根分区空间不足。
 
@@ -195,7 +195,7 @@ bash scripts/deploy.sh
 
 > `deploy/deploy.env` 已加入 `.gitignore`，用于保存各环境自己的存储类配置；首次部署仍需先修改 `deploy/01-postgres-secret.yaml`、`deploy/02-secrets.yaml` 中的占位密码与密钥。已有环境需要轮换密钥时请直接更新 Kubernetes Secret，部署脚本不会覆盖已有 Secret。
 
-`research-registry-auth` 文件会被挂载到后端容器的 `/etc/registry-auth/config.json`，用于后端及后端创建的镜像构建 Job 访问自定义镜像产物仓库（`CUSTOM_IMAGE_REGISTRY`，即 `sealos.hub:5000`）。镜像构建器本身从 GHCR 拉取，需确保 `ghcr.io/caijian76/research-platform-image-builder` 包可见性为 public。修改仓库凭证后重新执行 `scripts/deploy.sh` 即可更新 Secret；若未提供凭证文件，部署仍会继续但自定义镜像制作可能因无法推送产物而失败。
+`research-registry-auth` 文件会被挂载到后端容器的 `/etc/registry-auth/config.json`，用于后端及后端创建的镜像构建 Job 访问自定义镜像产物仓库（`CUSTOM_IMAGE_REGISTRY`，即 `sealos.hub:5000`）。镜像构建器本身从 GHCR 拉取，需确保 `ghcr.io/caijian76/research-online-image-builder` 包可见性为 public。修改仓库凭证后重新执行 `scripts/deploy.sh` 即可更新 Secret；若未提供凭证文件，部署仍会继续但自定义镜像制作可能因无法推送产物而失败。
 
 访问地址：
 
@@ -224,7 +224,7 @@ http://<NodeIP>:30080
 
 镜像地址：
 - 后端：`ghcr.io/caijian76/research-online`
-- 镜像构建器：`ghcr.io/caijian76/research-platform-image-builder`
+- 镜像构建器：`ghcr.io/caijian76/research-online-image-builder`
 
 两个镜像使用相同的标签规则。`latest` 仅由 Release 事件产出，tag 推送与手动触发都不会覆盖它。在 GitHub 上新建 tag 并同时发布 Release 会触发两个事件，`concurrency` 会让后一个取消前一个，最终只成功构建一次。
 
@@ -232,7 +232,7 @@ http://<NodeIP>:30080
 
 镜像构建器使用 `images/image-builder/Containerfile.multiarch`：多阶段交叉编译 `crane` 与 `rpimage-export`，运行阶段基于 `alpine:3.20`。
 
-本仓库的容器包为 **public**，集群可匿名拉取，无需 `imagePullSecrets`。首次发布构建器镜像后，请到 GitHub Packages 确认 `research-platform-image-builder` 包同样为 public；若为 Private，需要让各团队命名空间的构建 Pod 具备 GHCR pull secret。
+本仓库的容器包为 **public**，集群可匿名拉取，无需 `imagePullSecrets`。首次发布构建器镜像后，请到 GitHub Packages 确认 `research-online-image-builder` 包同样为 public；若为 Private，需要让各团队命名空间的构建 Pod 具备 GHCR pull secret。
 
 镜像标签的用途：`latest` 与 `0.8.0` / `0.7` 这类标签只在发版时产生，适合稳定部署；`sha-<提交>` 不可变，适合精确回溯。`deploy/03-backend.yaml` 当前使用 `0.8.0` 并配 `imagePullPolicy: IfNotPresent`。旧的 `edge` / `main` 标签来自先前"每次 push 都构建"的配置，已停止更新，不要继续引用。
 
@@ -269,7 +269,7 @@ http://<NodeIP>:30080
 | `CUSTOM_IMAGES_ENABLED` | `false` | 是否启用自定义镜像制作（`deploy` 清单默认设为 `true`） |
 | `CUSTOM_IMAGE_REGISTRY` | `sealos.hub:5000` | 自定义镜像私有仓库地址 |
 | `CUSTOM_IMAGE_REPOSITORY` | `research-platform/custom-images` | 自定义镜像仓库路径 |
-| `CUSTOM_IMAGE_BUILDER_IMAGE` | `ghcr.io/caijian76/research-platform-image-builder:0.8.0` | 镜像构建 Job 使用的构建器镜像（与后端版本一致） |
+| `CUSTOM_IMAGE_BUILDER_IMAGE` | `ghcr.io/caijian76/research-online-image-builder:0.8.1` | 镜像构建 Job 使用的构建器镜像（与后端版本一致） |
 | `CUSTOM_IMAGE_REGISTRY_INSECURE` | `true` | 是否允许以 HTTP / 跳过 TLS 访问自定义镜像仓库 |
 | `CUSTOM_IMAGE_REGISTRY_AUTH_FILE` | 空 | 后端容器内仓库凭证文件路径（`deploy` 清单为 `/etc/registry-auth/config.json`） |
 | `CUSTOM_IMAGE_REGISTRY_ALIAS_HOST` | 仓库主机名（不含端口） | 集群内访问仓库时用于 hosts 映射的主机名 |

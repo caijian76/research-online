@@ -35,7 +35,7 @@ concurrency:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository_owner }}/research-online
-  BUILDER_IMAGE_NAME: ${{ github.repository_owner }}/research-platform-image-builder
+  BUILDER_IMAGE_NAME: ${{ github.repository_owner }}/research-online-image-builder
   GOPROXY: https://proxy.golang.org,direct
   DEFAULT_PLATFORMS: linux/amd64
 
@@ -151,7 +151,7 @@ jobs:
             type=raw,value=latest,enable=${{ github.event_name == 'release' }}
             type=raw,value=${{ inputs.tag }},enable=${{ github.event_name == 'workflow_dispatch' && inputs.tag != '' }}
           labels: |
-            org.opencontainers.image.title=research-platform-image-builder
+            org.opencontainers.image.title=research-online-image-builder
             org.opencontainers.image.description=科研云平台自定义镜像构建器
             org.opencontainers.image.vendor=research-platform
             org.opencontainers.image.version=${{ github.ref_name }}
