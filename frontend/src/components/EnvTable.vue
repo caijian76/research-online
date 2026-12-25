@@ -175,7 +175,7 @@
             <div class="tpl-svc-name">SSH</div>
             <div class="tpl-svc-port">监听端口：{{ editingRow?.ssh_port || 22 }}</div>
             <el-switch :model-value="true" disabled size="small" />
-            <div class="tpl-svc-fixed">● 提供</div>
+            <div class="tpl-svc-fixed">● 使用</div>
             <el-input v-model="form.root_password" type="password" show-password maxlength="64"
               placeholder="root 密码（留空保持原密码）" style="flex: 1" />
           </div>
@@ -183,31 +183,25 @@
             <div class="tpl-svc-name">noVNC</div>
             <div class="tpl-svc-port">监听端口：{{ editingRow?.vnc_port || 6901 }}</div>
             <el-switch v-model="form.graphical" size="small" />
-            <div class="tpl-svc-state" :style="form.graphical ? '' : 'color:var(--el-text-color-secondary)'">{{ form.graphical ? '● 提供' : '○ 不提供' }}</div>
-            <el-input v-if="form.graphical" v-model="form.vnc_password" type="password" show-password maxlength="8"
-              placeholder="VNC 密码（留空保持原密码）" style="flex: 1" />
+            <div class="tpl-svc-state" :style="form.graphical ? '' : 'color:var(--el-text-color-secondary)'">{{ form.graphical ? '● 使用' : '○ 不使用' }}</div>
           </div>
           <div v-if="editingRow?.template_coder_enabled !== false" class="tpl-svc">
             <div class="tpl-svc-name">Coder Server</div>
             <div class="tpl-svc-port">监听端口：{{ editingRow?.coder_port || 6063 }}</div>
             <el-switch v-model="form.coder_enabled" size="small" />
-            <div class="tpl-svc-state" :style="form.coder_enabled ? '' : 'color:var(--el-text-color-secondary)'">{{ form.coder_enabled ? '● 提供' : '○ 不提供' }}</div>
-            <el-input v-if="form.coder_enabled" v-model="form.coder_password" type="password" show-password maxlength="8"
-              placeholder="Coder 密码（留空保持原密码）" style="flex: 1" />
+            <div class="tpl-svc-state" :style="form.coder_enabled ? '' : 'color:var(--el-text-color-secondary)'">{{ form.coder_enabled ? '● 使用' : '○ 不使用' }}</div>
           </div>
           <div v-if="editingRow?.template_jupyter_enabled !== false" class="tpl-svc">
             <div class="tpl-svc-name">Jupyter</div>
             <div class="tpl-svc-port">监听端口：{{ editingRow?.jupyter_port || 8888 }}</div>
             <el-switch v-model="form.jupyter_enabled" size="small" />
-            <div class="tpl-svc-state" :style="form.jupyter_enabled ? '' : 'color:var(--el-text-color-secondary)'">{{ form.jupyter_enabled ? '● 提供' : '○ 不提供' }}</div>
-            <el-input v-if="form.jupyter_enabled" v-model="form.jupyter_password" type="password" show-password maxlength="8"
-              placeholder="Jupyter 密码（留空保持原密码）" style="flex: 1" />
+            <div class="tpl-svc-state" :style="form.jupyter_enabled ? '' : 'color:var(--el-text-color-secondary)'">{{ form.jupyter_enabled ? '● 使用' : '○ 不使用' }}</div>
           </div>
           <div class="tpl-custom-row" v-for="s in form.customServices" :key="s.name">
             <div class="tpl-svc-name">{{ s.name }}</div>
             <div class="tpl-svc-port">监听端口：{{ s.port }}</div>
             <el-switch v-model="s.enabled" size="small" />
-            <div class="tpl-svc-state" :style="s.enabled ? '' : 'color:var(--el-text-color-secondary)'">{{ s.enabled ? '● 提供' : '○ 不提供' }}</div>
+            <div class="tpl-svc-state" :style="s.enabled ? '' : 'color:var(--el-text-color-secondary)'">{{ s.enabled ? '● 使用' : '○ 不使用' }}</div>
             <div class="tpl-custom-desc" :title="s.description">{{ s.description || '—' }}</div>
           </div>
         </div>
@@ -229,7 +223,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '@/api'
 import { useAuth } from '@/stores/auth'
-import { SERVICE_PW_RE, cpuCores, memGiB, gi, statusOf, isStoppedStatus, fmtTime, validateSharedMountPath, sharedStorageLabel, defaultSharedMountPath } from '@/utils'
+import { cpuCores, memGiB, gi, statusOf, isStoppedStatus, fmtTime, validateSharedMountPath, sharedStorageLabel, defaultSharedMountPath } from '@/utils'
 import EnvConnectDialog from './EnvConnectDialog.vue'
 import EnvPortsDialog from './EnvPortsDialog.vue'
 import SnapshotDialog from './SnapshotDialog.vue'
@@ -257,8 +251,8 @@ const envStorages = ref([])
 
 const form = reactive({
   name: '', cpu_cores: 2, mem_gib: 4, storage_gib: 10,
-  root_password: '', graphical: true, vnc_password: '',
-  coder_enabled: false, coder_password: '', jupyter_enabled: false, jupyter_password: '',
+  root_password: '', graphical: true,
+  coder_enabled: false, jupyter_enabled: false,
   shm_enabled: false, shm_mi: 1024, rootpv: true, customServices: [],
   shared_enabled: false, shared_storage_id: null, shared_mount_path: '', shared_read_only: true
 })
@@ -356,11 +350,8 @@ async function openEdit(row) {
     storage_gib: Number(row.storage_gi || 0),
     root_password: '',
     graphical: !!row.graphical,
-    vnc_password: '',
     coder_enabled: !!row.coder_enabled,
-    coder_password: '',
     jupyter_enabled: !!row.jupyter_enabled,
-    jupyter_password: '',
     shm_enabled: !!row.shm_enabled,
     shm_mi: Number(row.shm_mi) || 1024,
     rootpv: !!row.rootpv,
@@ -414,18 +405,6 @@ async function saveEdit() {
   if (!row) return
   if (form.root_password && (form.root_password.length < 6 || form.root_password.length > 64)) {
     ElMessage.warning('root 密码长度需为 6-64 位')
-    return
-  }
-  if (form.graphical && form.vnc_password && (form.vnc_password.length < 6 || form.vnc_password.length > 8)) {
-    ElMessage.warning('VNC 密码长度需为 6-8 位')
-    return
-  }
-  if (form.coder_enabled && form.coder_password && !SERVICE_PW_RE.test(form.coder_password)) {
-    ElMessage.warning('Coder 密码需为不超过 8 位的字母或数字')
-    return
-  }
-  if (form.jupyter_enabled && form.jupyter_password && !SERVICE_PW_RE.test(form.jupyter_password)) {
-    ElMessage.warning('Jupyter 密码需为不超过 8 位的字母或数字')
     return
   }
   const oldStorage = Number(row.storage_gi || 0)
@@ -489,11 +468,8 @@ async function saveEdit() {
       storage_gi: storage,
       root_password: form.root_password || undefined,
       graphical: form.graphical,
-      vnc_password: form.graphical ? form.vnc_password || undefined : undefined,
       coder_enabled: !!form.coder_enabled,
-      coder_password: form.coder_enabled ? form.coder_password || undefined : undefined,
       jupyter_enabled: !!form.jupyter_enabled,
-      jupyter_password: form.jupyter_enabled ? form.jupyter_password || undefined : undefined,
       shm_enabled: !!form.shm_enabled,
       shm_mi: shmMi,
       services,

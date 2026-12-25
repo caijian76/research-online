@@ -27,7 +27,7 @@
   - 镜像归属创建者（`created_by`），模板只能绑定自己的已发布镜像。
 - **科研环境**
   - 支持启动、停止、删除；RootPV 环境删除重建后数据保留。
-  - root 密码 / VNC 密码留空时自动生成（root 14 位、VNC 8 位）；Coder Server / Jupyter 密码留空时自动生成 8 位字母数字。
+  - root（SSH）密码可在创建/编辑时指定，留空自动生成 14 位；VNC / Coder Server / Jupyter 密码由服务端自动生成 8 位字母数字，不支持用户指定或修改。
   - 可选"开启图形化界面"：开启时容器启动 `sshd,vnc,websockify` 并提供 noVNC；关闭时仅启动 `sshd`。
   - 可按模板能力开启 Coder Server（`codeserver`）与 Jupyter（`jupyter`），通过平台内部转发访问，并注入 `CODESERVER_PW` / `JUPYTER_PW`；Jupyter 额外注入 `JUPYTER_BASE_URL`。Coder 前端使用相对路径，现有镜像无需额外配置。
 - **共享存储**
@@ -353,11 +353,11 @@ kubectl -n research-system rollout restart deployment/research-platform
 
 - **容器模板**：决定镜像和默认规格；下拉展示全局模板与自己的个人模板（管理员可见全部模板），表单会按模板默认值与个人配额自动钳制，存储默认值同时受剩余存储额度约束。环境创建在统一工作区命名空间 `WORKSPACE_NAMESPACE`。
 - **主机名称**：即容器 Pod 名称与 headless Service 名称，需符合 DNS-1123 label —— 只能用小写字母、数字和连字符，以字母或数字开头结尾，最长 48 位（给 `-rootfs` 与 `svc-<名>-<kind>` 等派生名称留出余量）。留空按「用户名-5 位 hash」自动生成（用户名会转小写、非法字符替换为连字符，例如 `yf-admin-fdc80`；若结果以 `svc-` 开头会自动改为 `ws-`）。同一工作区命名空间内不允许重名，冲突返回 409；创建后不可修改。主机名不能以 `svc-` 开头 —— 该前缀保留给平台派生的非 headless Service（SSH/VNC/Coder/Jupyter/自定义端口），因此 `foo` 与 `foo-ssh` 这类主机名可以共存。
-- **root 密码**：6–64 位；留空自动生成 14 位随机密码，通过 `ROOT_PW` 注入。
+- **root 密码（SSH）**：6–64 位；支持创建时指定、编辑时修改，留空自动生成 14 位随机密码，通过 `ROOT_PW` 注入。
 - **图形化界面**：
   - 开启（默认）：显示 VNC 密码输入框；留空自动生成 8 位密码；容器 `SERVICES` 追加 `vnc,websockify`。
   - 关闭：不显示 VNC 密码；不追加 `vnc,websockify`；不创建 noVNC Service/NodePort。
-- **Coder Server / Jupyter**：仅当模板允许时可选。开启后分别追加 `codeserver` / `jupyter` 到 `SERVICES`、注入 `CODESERVER_PW` / `JUPYTER_PW`（留空自动生成 8 位字母数字），并创建对应 ClusterIP Service。
+- **Coder Server / Jupyter**：仅当模板允许时可选。开启后分别追加 `codeserver` / `jupyter` 到 `SERVICES`、注入 `CODESERVER_PW` / `JUPYTER_PW`（由服务端自动生成 8 位字母数字，用户不可指定/修改），并创建对应 ClusterIP Service。
 - **规格**：创建时只校验单个环境的 CPU/内存不超过个人上限、全部环境存储合计不超过个人上限；不考虑当前运行中 Pod 的 CPU/内存用量。启动时才校验运行中合计是否超过个人上限。
 - **大SHM**：内存配置右侧可开启「大shm」并填写 MiB 大小（不能超过内存的 1/2）。开启后创建 Pod 时会挂载 `medium: Memory` 的 emptyDir 到 `/dev/shm`，`sizeLimit` 为填写值；写入 SHM 的内容占用容器内存，过大可能导致 OOM。
 - **共享存储**：可选择启用并挂载一个个人共享存储或公共共享存储（下拉标记个人/公共），填写容器内挂载目录，选择只读（默认）或读写。挂载目录不能为 `/`，且不能位于 `/proc`、`/sys`、`/dev`、`/etc` 下。个人共享存储容量计入个人额度，公共共享存储容量计入平台额度，挂载本身不重复占用；公共共享存储仅创建者可选择读写，其他用户只能只读挂载。

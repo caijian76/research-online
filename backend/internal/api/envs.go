@@ -291,14 +291,11 @@ func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request,
 		CPUMilli        int64  `json:"cpu_milli"`
 		MemMi           int64  `json:"mem_mi"`
 		StorageGi       int64  `json:"storage_gi"`
-		RootPassword    string `json:"root_password"`
-		VNCPassword     string `json:"vnc_password"`
-		Graphical       *bool  `json:"graphical"`
-		CoderEnabled    bool   `json:"coder_enabled"`
-		JupyterEnabled  bool   `json:"jupyter_enabled"`
-		CoderPassword   string `json:"coder_password"`
-		JupyterPassword string `json:"jupyter_password"`
-		ShmEnabled      bool   `json:"shm_enabled"`
+		RootPassword   string `json:"root_password"`
+		Graphical      *bool  `json:"graphical"`
+		CoderEnabled   bool   `json:"coder_enabled"`
+		JupyterEnabled bool   `json:"jupyter_enabled"`
+		ShmEnabled     bool   `json:"shm_enabled"`
 		ShmMi           int64  `json:"shm_mi"`
 		RootPV          *bool  `json:"rootpv"`
 		// 仅用于选择模板中的自定义服务是否启用；缺省（nil）时全部启用。
@@ -486,17 +483,7 @@ func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request,
 	}
 	vncPass := ""
 	if graphical {
-		vncPass = strings.TrimSpace(req.VNCPassword)
-		if vncPass == "" {
-			vncPass = auth.RandomPassword(8)
-		} else if len(vncPass) < 6 || len(vncPass) > 8 {
-			writeError(w, http.StatusBadRequest, "VNC 密码长度需为 6-8 位")
-			return
-		}
-		if !printablePassword(vncPass) {
-			writeError(w, http.StatusBadRequest, "密码只能包含可见 ASCII 字符")
-			return
-		}
+		vncPass = auth.RandomPassword(8)
 	}
 	sshEnc, err := s.auth.Encrypt(sshPass)
 	if err != nil {
@@ -515,22 +502,10 @@ func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request,
 	}
 	coderPass, jupyterPass := "", ""
 	if req.CoderEnabled {
-		coderPass = strings.TrimSpace(req.CoderPassword)
-		if coderPass == "" {
-			coderPass = auth.RandomPassword(8)
-		} else if !validServicePassword(coderPass) {
-			writeError(w, http.StatusBadRequest, "Coder Server 密码需为不超过 8 位的字母或数字")
-			return
-		}
+		coderPass = auth.RandomPassword(8)
 	}
 	if req.JupyterEnabled {
-		jupyterPass = strings.TrimSpace(req.JupyterPassword)
-		if jupyterPass == "" {
-			jupyterPass = auth.RandomPassword(8)
-		} else if !validServicePassword(jupyterPass) {
-			writeError(w, http.StatusBadRequest, "Jupyter 密码需为不超过 8 位的字母或数字")
-			return
-		}
+		jupyterPass = auth.RandomPassword(8)
 	}
 	coderEnc, jupyterEnc := "", ""
 	if req.CoderEnabled {
@@ -736,14 +711,11 @@ func (s *Server) handleUpdateEnvironment(w http.ResponseWriter, r *http.Request,
 		CPUMilli        int64  `json:"cpu_milli"`
 		MemMi           int64  `json:"mem_mi"`
 		StorageGi       int64  `json:"storage_gi"`
-		RootPassword    string `json:"root_password"`
-		VNCPassword     string `json:"vnc_password"`
-		Graphical       *bool  `json:"graphical"`
-		CoderEnabled    *bool  `json:"coder_enabled"`
-		JupyterEnabled  *bool  `json:"jupyter_enabled"`
-		CoderPassword   string `json:"coder_password"`
-		JupyterPassword string `json:"jupyter_password"`
-		ShmEnabled      *bool  `json:"shm_enabled"`
+		RootPassword   string `json:"root_password"`
+		Graphical      *bool  `json:"graphical"`
+		CoderEnabled   *bool  `json:"coder_enabled"`
+		JupyterEnabled *bool  `json:"jupyter_enabled"`
+		ShmEnabled     *bool  `json:"shm_enabled"`
 		ShmMi           int64  `json:"shm_mi"`
 		RootPV          *bool  `json:"rootpv"`
 		// 仅在已有自定义服务中切换启用状态；缺省（nil）时保持不变。
@@ -854,24 +826,8 @@ func (s *Server) handleUpdateEnvironment(w http.ResponseWriter, r *http.Request,
 		}
 	}
 	vncEnc := env.VNCPasswordEnc
-	if graphical {
-		if pw := strings.TrimSpace(req.VNCPassword); pw != "" {
-			if len(pw) < 6 || len(pw) > 8 {
-				writeError(w, http.StatusBadRequest, "VNC 密码长度需为 6-8 位")
-				return
-			}
-			if !printablePassword(pw) {
-				writeError(w, http.StatusBadRequest, "密码只能包含可见 ASCII 字符")
-				return
-			}
-			vncEnc, err = s.auth.Encrypt(pw)
-			if err != nil {
-				writeError(w, http.StatusInternalServerError, "生成凭证失败")
-				return
-			}
-		} else if vncEnc == "" {
-			vncEnc, _ = s.auth.Encrypt(auth.RandomPassword(8))
-		}
+	if graphical && vncEnc == "" {
+		vncEnc, _ = s.auth.Encrypt(auth.RandomPassword(8))
 	}
 	vncService := env.VNCService
 	vncContainerPort, vncNodePort := env.VNCPort, env.NodePortVNC
@@ -894,35 +850,11 @@ func (s *Server) handleUpdateEnvironment(w http.ResponseWriter, r *http.Request,
 	}
 
 	coderEnc, jupyterEnc := env.CoderPasswordEnc, env.JupyterPasswordEnc
-	if coderEnabled {
-		if pw := strings.TrimSpace(req.CoderPassword); pw != "" {
-			if !validServicePassword(pw) {
-				writeError(w, http.StatusBadRequest, "Coder Server 密码需为不超过 8 位的字母或数字")
-				return
-			}
-			coderEnc, err = s.auth.Encrypt(pw)
-			if err != nil {
-				writeError(w, http.StatusInternalServerError, "生成凭证失败")
-				return
-			}
-		} else if coderEnc == "" {
-			coderEnc, _ = s.auth.Encrypt(auth.RandomPassword(8))
-		}
+	if coderEnabled && coderEnc == "" {
+		coderEnc, _ = s.auth.Encrypt(auth.RandomPassword(8))
 	}
-	if jupyterEnabled {
-		if pw := strings.TrimSpace(req.JupyterPassword); pw != "" {
-			if !validServicePassword(pw) {
-				writeError(w, http.StatusBadRequest, "Jupyter 密码需为不超过 8 位的字母或数字")
-				return
-			}
-			jupyterEnc, err = s.auth.Encrypt(pw)
-			if err != nil {
-				writeError(w, http.StatusInternalServerError, "生成凭证失败")
-				return
-			}
-		} else if jupyterEnc == "" {
-			jupyterEnc, _ = s.auth.Encrypt(auth.RandomPassword(8))
-		}
+	if jupyterEnabled && jupyterEnc == "" {
+		jupyterEnc, _ = s.auth.Encrypt(auth.RandomPassword(8))
 	}
 	coderService, coderPort := env.CoderService, env.CoderPort
 	jupyterService, jupyterPort := env.JupyterService, env.JupyterPort
