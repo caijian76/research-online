@@ -1,19 +1,23 @@
 # 科研云平台 API 文档
 
-路由定义见 `backend/internal/api/server.go`，数据结构见 `backend/internal/models/models.go`。
+路由定义见 `backend/internal/api/server.go`，数据结构见 `backend/internal/models/models.go`。本文档与当前代码保持一致。
 
 ## 0. 通用约定
 
-- 请求/响应均为 JSON；创建类成功返回 201，其余 200。
-- 错误统一返回 `{"error": "中文描述"}`，常见状态码：400/401/403/404/409/500。
+- 请求/响应均为 JSON；创建类成功返回 201，异步创建返回 202，其余 200。
+- 错误统一返回 `{"error": "中文描述"}`；常见状态码：400/401/403/404/409/500/502/503。
 - 鉴权：除公开接口外均需 `Authorization: Bearer <token>`。
-  - WebSocket 端点（`/api/events`、`webssh`）额外支持 `?token=` 查询参数。
-  - VNC/Coder/Jupyter 代理使用 `POST proxy-session` 下发的 Cookie，不走 Bearer。
-- 权限层级：匿名 → 登录用户 → 平台管理员（`/api/admin`）；团队内操作再校验 `unit_admin`；环境操作限本人 / 团队管理员 / 平台管理员。
-- 所有成功的写操作会通过 `/api/events` 广播变更信号。
-- 时间字段均为 RFC3339。
+  - WebSocket 端点（`/api/events`、`/api/environments/{id}/webssh`）优先读 `Authorization` 头，其次 `?token=` 查询参数。
+  - VNC / Coder / Jupyter 反向代理使用 `POST /api/environments/{id}/proxy-session/{kind}` 下发的 Cookie，不走 Bearer。
+- 权限层级：匿名 → 登录用户 → 平台管理员（`/api/admin` 及部分管理接口）。
+  - 环境操作限**本人或平台管理员**。
+  - 个人模板、个人共享存储、自定义镜像限**创建者本人**（平台管理员亦不可操作他人创建的个人模板或自定义镜像）；平台管理员可查看全部个人模板并管理公共共享存储。
+- 所有成功的写操作（2xx）会通过 `/api/events` 广播变更信号，并同步写审计日志（追加 `audit` scope）。
+- 时间字段：`created_at` / `updated_at` 等为 RFC3339；审计列表 `from` / `to` 为 RFC3339；事件 `ts` 为 Unix 毫秒。
 
 ## 1. 公共数据结构
+
+以下结构体定义于 `backend/internal/models/models.go`，字段名为 JSON 键名；标注「可选」的字段带 `omitempty`（为空时不序列化）。`json:"-"` 的内部字段不出现在响应中。
 
 ### User
 
@@ -23,99 +27,382 @@
 | username | string | |
 | display_name | string | |
 | email | string | |
-| is_platform_admin | bool | |
-| is_unit_admin | bool | 是否任一团队的管理员 |
-| unit_names | string? | 所属团队名称，逗号分隔（列表接口填充） |
-| disabled | bool | |
-| created_at | time | |
+| is_platform_admin | bool | 是否平台管理员 |
+| cpu_milli | int64 | 个人 CPU 上限（毫核） |
+| mem_mi | int64 | 个人内存上限（MiB） |
+| storage_gi | int64 | 个人存储配额（GiB） |
+| used_cpu_milli | int64 | 已分配 CPU |
+| used_mem_mi | int64 | 已分配内存 |
+| used_storage_gi | int64 | 已分配存储 |
+| env_count | int | 环境数量 |
+| disabled | bool | 账号是否被禁用 |
+| created_at | time.Time | |
 
-### Membership
+> `PasswordHash` 为 `json:"-"`，不序列化。
 
-| 字段 | 类型 | 说明 |
-|---|---|---|
-| id / unit_id / user_id | int64 | |
-| role | string | `unit_admin` / `member` |
-| cpu_milli / mem_mi / storage_gi | int64 | 该成员配额 |
-| username / display_name / unit_name / unit_slug | string? | 列表类接口填充 |
-| used_cpu_milli / used_mem_mi / used_storage_gi / env_count | int64/int? | 列表类接口填充用量 |
-
-### Unit / UnitView
+### TemplateCategory
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| id, name, slug, namespace, description | string/int64 | |
-| cpu_milli, mem_mi, storage_gi | int64 | 团队上限 |
-| disabled | bool | |
-| created_at | time | |
-| member_count, env_count | int | UnitView |
-| used_cpu_milli, used_mem_mi, used_storage_gi | int64 | UnitView，运行中用量（存储含共享存储） |
-| allocated_storage_gi | int64 | UnitView，已分配存储额度（成员存储配额合计 + 团队共享存储容量） |
+| id | int64 | |
+| code | string | 类别代码，创建时生成 `cat-` + 6 位随机十六进制 |
+| name | string | 类别名称 |
+| sort | int | 排序值，重排后按 `(i+1)*10` 写入 |
+| ref_count | int | 引用该类别的模板数 |
+
+### TemplateService
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | int64 | |
+| name | string | 服务名称 |
+| port | int32 | 容器端口 |
+| description | string | 服务描述 |
 
 ### Template
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| id, category_id | int64 | |
-| category_code, category_name, name, description, image | string | image 为实际运行镜像（自定义镜像为 repository@digest） |
-| image_display | string | 页面展示用镜像地址（自定义镜像为 repository:tag） |
-| rootpv, ephemeral, graphical, coder_enabled, jupyter_enabled, enabled | bool | |
-| cpu_milli, mem_mi, storage_gi | int64 | 默认规格 |
-| ssh_port, vnc_port, coder_port, jupyter_port | int32 | 容器端口 |
-| custom_image_id | int64? | 绑定的自定义镜像 ID |
-| custom_image_name, custom_image_tag, custom_image_status | string? | 列表/详情填充 |
-| scope | string | `platform`（平台模板）/ `unit`（本团队模板） |
-| unit_id | int64? | 本团队模板所属团队 ID |
-| unit_name, created_by_name | string? | 填充字段 |
-| created_by | int64 | 创建者用户 ID |
-| services | array | `[{id?, name, port, description}]` |
-| created_at | time | |
+| id | int64 | |
+| category_id | int64 | 所属模板类别 |
+| category_code | string | 类别代码（填充） |
+| category_name | string | 类别名称（填充） |
+| name | string | 模板名称 |
+| description | string | 模板描述 |
+| image | string | 实际运行镜像；自定义镜像为 `repository@digest` |
+| image_display | string | 页面展示用镜像地址；自定义镜像为 `repository:tag` |
+| rootpv | bool | 支持持久化根文件系统 |
+| ephemeral | bool | 支持临时根文件系统 |
+| cpu_milli | int64 | 默认 CPU（毫核） |
+| mem_mi | int64 | 默认内存（MiB） |
+| storage_gi | int64 | 默认根文件系统容量（GiB） |
+| ssh_port | int32 | 容器 SSH 端口 |
+| vnc_port | int32 | 容器 noVNC 端口 |
+| coder_port | int32 | 容器 Coder Server 端口 |
+| jupyter_port | int32 | 容器 Jupyter 端口 |
+| graphical | bool | 是否启用图形桌面 |
+| coder_enabled | bool | 是否启用 Coder Server |
+| jupyter_enabled | bool | 是否启用 Jupyter |
+| enabled | bool | 模板是否启用 |
+| services | []TemplateService | 自定义服务列表 |
+| custom_image_id | *int64，可选 | 绑定的自定义镜像 ID |
+| custom_image_name | string，可选 | 自定义镜像名称（填充） |
+| custom_image_tag | string，可选 | 自定义镜像标签（填充） |
+| custom_image_status | string，可选 | 自定义镜像状态（填充） |
+| scope | string | `platform`（平台模板）/ `personal`（个人模板） |
+| created_by | int64，可选 | 创建者用户 ID |
+| created_by_name | string，可选 | 创建者用户名（填充） |
+| created_at | time.Time | |
 
-### Environment / EnvironmentView
-
-| 字段 | 类型 | 说明 |
-|---|---|---|
-| id, unit_id, user_id, template_id | int64 | |
-| name, pod_name, namespace, pvc_name | string | name 即主机名/Pod 名 |
-| image | string | 实际运行镜像引用（外部模板为原 tag 地址，自定义镜像为 repository:tag） |
-| image_display | string | 页面展示用镜像地址（自定义镜像为 repository:tag） |
-| custom_image_id | int64? | 绑定的自定义镜像 ID |
-| cpu_milli, mem_mi, storage_gi | int64 | 实际分配 |
-| rootpv, graphical, coder_enabled, jupyter_enabled | bool | |
-| shm_enabled, shm_mi | bool/int64 | /dev/shm |
-| ssh_port, vnc_port, coder_port, jupyter_port | int32 | 容器端口 |
-| node_port_ssh / node_port_vnc / node_port_coder / node_port_jupyter | int32 | 内置服务默认不分配 NodePort；SSH 手动添加 22 端口映射时通过端口列表体现 |
-| ssh_user | string | 固定 root |
-| desired_state / status / status_message | string | 期望态 / 实际态 / 提示 |
-| shared_storage_id, shared_pvc_name, shared_mount_path, shared_read_only | | 共享存储挂载 |
-| services | array | `[{id, name, port, description, enabled}]` |
-| unit_name, unit_slug, username, display_name, template_name, shared_storage_name | string? | 列表/详情填充 |
-| template_graphical / template_coder_enabled / template_jupyter_enabled | bool? | 模板能力上限 |
-| created_at / updated_at | time | |
-| ssh | object | `{host, port, user, password?, command}` |
-| vnc | object | `{url, host?, port?, password?}`（图形环境才有） |
-| coder / jupyter | object | `{url, host?, port?, password?}` |
-
-> 密码仅在创建/详情/启停/编辑等响应中解密下发，环境列表不含密码。
-
-### PortListView / PortMapping
+### EnvService
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| items | PortMapping[] | |
-| max / count / can_add | int/bool | 自定义端口上限 5 |
+| id | int64 | |
+| name | string | 服务名称 |
+| port | int32 | 容器端口 |
+| description | string | 服务描述 |
+| enabled | bool | 该环境是否启用此服务 |
+
+### Environment
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | int64 | |
+| name | string | 主机名，同时作为 Pod 名 |
+| user_id | int64 | 所属用户 ID |
+| template_id | int64 | 来源模板 ID |
+| custom_image_id | *int64，可选 | 绑定的自定义镜像 ID |
+| namespace | string | K8s 命名空间 |
+| pod_name | string | Pod 名称 |
+| pvc_name | string | 根文件系统 PVC 名称 |
+| shared_storage_id | int64 | 挂载的共享存储 ID，0 表示未挂载 |
+| shared_pvc_name | string | 共享存储 PVC 名称 |
+| shared_mount_path | string | 共享存储挂载路径 |
+| shared_read_only | bool | 是否只读挂载 |
+| ssh_service | string | SSH 集群内 Service 名称 |
+| vnc_service | string | noVNC 集群内 Service 名称 |
+| coder_service | string | Coder 集群内 Service 名称 |
+| jupyter_service | string | Jupyter 集群内 Service 名称 |
+| image | string | 实际运行镜像引用；自定义镜像为 `repository:tag` |
+| image_display | string | 页面展示用镜像地址 |
+| cpu_milli | int64 | 实际分配 CPU（毫核） |
+| mem_mi | int64 | 实际分配内存（MiB） |
+| storage_gi | int64 | 实际分配根文件系统容量（GiB） |
+| rootpv | bool | 持久化模式 |
+| graphical | bool | 图形桌面 |
+| coder_enabled | bool | Coder Server |
+| jupyter_enabled | bool | Jupyter |
+| shm_enabled | bool | 是否启用大 `/dev/shm` |
+| shm_mi | int64 | `/dev/shm` 容量（MiB） |
+| ssh_port | int32 | 容器 SSH 端口 |
+| vnc_port | int32 | 容器 noVNC 端口 |
+| coder_port | int32 | 容器 Coder 端口 |
+| jupyter_port | int32 | 容器 Jupyter 端口 |
+| node_port_ssh | int32 | SSH NodePort |
+| node_port_vnc | int32 | VNC NodePort（默认 0） |
+| node_port_coder | int32 | Coder NodePort（默认 0） |
+| node_port_jupyter | int32 | Jupyter NodePort（默认 0） |
+| ssh_user | string | SSH 用户名，固定 root |
+| desired_state | string | 期望态 |
+| status | string | 实际态 |
+| status_message | string | 状态提示信息 |
+| created_at | time.Time | |
+| updated_at | time.Time | |
+| username | string，可选 | 所属用户名（填充） |
+| display_name | string，可选 | 所属用户显示名（填充） |
+| template_name | string，可选 | 模板名称（填充） |
+| shared_storage_name | string，可选 | 共享存储名称（填充） |
+| template_graphical | *bool | 模板能力上限：图形桌面 |
+| template_coder_enabled | *bool | 模板能力上限：Coder |
+| template_jupyter_enabled | *bool | 模板能力上限：Jupyter |
+| services | []EnvService | 自定义服务快照 |
+| ports | []PortMapping，可选 | 端口映射视图 |
+
+> `ImagePinned`、`SSHPasswordEnc`、`VNCPasswordEnc`、`CoderPasswordEnc`、`JupyterPasswordEnc`、`Operation`、`OperationStartedAt`、`EphemeralStorageMi` 均为 `json:"-"`，不序列化。
+
+### EnvironmentView
+
+内嵌 `Environment` 全部字段，并额外包含：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| ssh | *SSHConnection，可选 | SSH 连接信息（含密码） |
+| vnc | *VNCConnection，可选 | noVNC 连接信息（图形环境才有） |
+| coder | *ServiceConnection，可选 | Coder 连接信息 |
+| jupyter | *ServiceConnection，可选 | Jupyter 连接信息 |
+
+### EnvPort
+
+自定义端口的数据库模型；对外通过 `PortMapping` 呈现。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | int64 | |
+| env_id | int64 | 所属环境 ID |
+| container_port | int32 | 容器端口 |
+| node_port | int32 | 分配的 NodePort |
+| service_name | string | 对应 K8s Service 名称 |
+| protocol | string | `TCP` / `UDP` |
+| created_at | time.Time | |
+
+### PortMapping
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | int64 | 自定义端口映射 ID；内置映射为 0 |
+| kind | string | `ssh` / `vnc` / `coder` / `jupyter` / `custom` |
+| name | string | 展示名称 |
+| container_port | int32 | 容器端口 |
+| node_port | int32 | 节点端口；`internal=true` 时为 0 |
+| protocol | string | `TCP` / `UDP` |
+| builtin | bool | 是否平台内置映射（不可删除） |
+| internal | bool | 是否仅通过平台反向代理访问 |
+| address | string | 访问地址 `host:node_port`，无对外端口时为空 |
+
+### PortListView
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| items | []PortMapping | 全部端口映射 |
+| max | int | 自定义端口上限，固定为 **2** |
 | host | string | 节点访问地址 |
-| PortMapping | object | `id, kind(ssh/vnc/coder/jupyter/custom), name, container_port, node_port, protocol, builtin, internal, address` |
+| count | int | 已用自定义端口数 |
+| can_add | bool | `count < max` |
 
-### 其他对象
+### SharedStorage
 
-- **SharedStorage**：`id, user_id, unit_id, name, pvc_name, namespace, size_gi, scope(personal|unit), pvc_status, created_at, username?, display_name?, unit_name?`
-- **Snapshot**：`id, env_id, name, description, k8s_name, status(creating|ready|error), size_bytes, error?, created_at`
-- **CustomImage**：`id, name, description, repository, tag, image_ref, status(queued|preparing|building|verifying|ready|failed|retired|purged), base_image_ref, base_image_digest, architecture, manifest_digest, config_digest, layer_digest, compressed_size, uncompressed_size, source_snapshot_id, source_snapshot_name, source_env_id, source_env_name, source_env_namespace, source_env_pod_name, source_template_id, source_template_name, owner_unit_id?, owner_unit_name?, created_by, created_by_name, created_at, started_at?, finished_at?, build_job_namespace, build_job_name, build_pvc_name, error, retired_at?, retired_by_name?, purged_at?, purged_by_name?, template_refs, env_refs`
-- **SourceSnapshot**：`snapshot_id, snapshot_name, description, k8s_name, status, size_bytes, created_at, env_id, env_name, pod_name, pvc_name, namespace, unit_id, unit_name, user_id, username, template_id, template_name, image, rootpv, buildable, build_block_reason?, active_builds`
-- **AuditLog**：`id, user_id, username, action, target, detail, created_at`
-- **PlatformLimits**：`cpu_milli, mem_mi, storage_gi, ephemeral_storage_mi, allow_ephemeral`
-- **Overview**：`nodes[{name, cpu_milli, mem_mi, ready, role}], cluster_cpu_milli, cluster_mem_mi, platform_limits{}, allocated{}, unit_count, user_count, env_count, running_env_count, storage_class, shared_storage_class`
-- **Usage**：`cpu_milli, mem_mi, storage_gi, storage_allocated_gi?, env_count`（`storage_allocated_gi` 为团队已分配总额度，包含成员存储配额与团队共享存储）
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | int64 | |
+| user_id | int64 | 创建者用户 ID |
+| name | string | 存储名称 |
+| pvc_name | string | K8s PVC 名称 |
+| namespace | string | 所属命名空间 |
+| size_gi | int64 | 容量（GiB） |
+| scope | string | `personal`（个人）/ `public`（公共） |
+| pvc_status | string，可选 | PVC 状态 |
+| created_at | time.Time | |
+| username | string，可选 | 创建者用户名（填充） |
+| display_name | string，可选 | 创建者显示名（填充） |
+
+### Snapshot
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | int64 | |
+| env_id | int64 | 所属环境 ID |
+| name | string | 快照名称 |
+| description | string | 快照描述 |
+| k8s_name | string | K8s 快照资源名称 |
+| status | string | `creating` / `ready` / `error` |
+| size_bytes | int64 | 快照大小（字节） |
+| error | string，可选 | 错误信息 |
+| created_at | time.Time | |
+
+### AuditLog
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | int64 | |
+| user_id | int64 | 操作用户 ID |
+| username | string | 操作用户名 |
+| action | string | 操作类型 |
+| target | string | 操作对象 |
+| detail | string | 操作详情 |
+| created_at | time.Time | |
+
+### SSHConnection
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| host | string | SSH 主机地址 |
+| port | int32 | SSH 端口 |
+| user | string | 用户名（root） |
+| password | string，可选 | 解密后的密码 |
+| command | string | 连接命令 |
+
+### VNCConnection
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| url | string | noVNC 访问地址 |
+| host | string | 主机地址 |
+| port | int32 | 端口 |
+| password | string，可选 | 解密后的密码 |
+
+### ServiceConnection
+
+Coder / Jupyter 共用此结构。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| url | string | 服务访问地址 |
+| host | string | 主机地址 |
+| port | int32 | 端口 |
+| password | string，可选 | 解密后的密码 |
+
+### Usage
+
+定义于 `models.go`，当前对外接口未直接返回该结构。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| cpu_milli | int64 | CPU 用量（毫核） |
+| mem_mi | int64 | 内存用量（MiB） |
+| storage_gi | int64 | 存储用量（GiB） |
+| storage_allocated_gi | int64，可选 | 已分配存储总额度 |
+| env_count | int | 环境数量 |
+
+### PlatformLimits
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| cpu_milli | int64 | 平台 CPU 总上限（毫核，按 worker 节点与超分率计算） |
+| mem_mi | int64 | 平台内存总上限（MiB） |
+| storage_gi | int64 | 平台存储总上限（GiB） |
+| ephemeral_storage_mi | int64 | 临时环境根文件系统容量（MiB） |
+| allow_ephemeral | bool | 是否允许创建临时环境 |
+| max_env_cpu_milli | int64 | 单环境最大 CPU（毫核） |
+| max_env_mem_mi | int64 | 单环境最大内存（MiB） |
+| max_env_storage_gi | int64 | 单环境最大存储（GiB） |
+| cpu_overcommit_ratio | float64 | CPU 超分率，1–5 |
+| mem_overcommit_ratio | float64 | 内存超分率，1–5 |
+
+### NodeInfo
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| name | string | 节点名称 |
+| cpu_milli | int64 | 节点 CPU 容量（毫核） |
+| mem_mi | int64 | 节点内存容量（MiB） |
+| ready | bool | 是否就绪 |
+| role | string | 节点角色（`worker` 等） |
+
+### Overview
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| nodes | []NodeInfo | 集群节点列表 |
+| cluster_cpu_milli | int64 | 集群 CPU 总容量 |
+| cluster_mem_mi | int64 | 集群内存总容量 |
+| platform_limits | PlatformLimits | 平台资源上限与策略 |
+| allocated | PlatformLimits | 平台已分配资源 |
+| user_count | int | 用户总数 |
+| worker_count | int | worker 节点数 |
+| env_count | int | 环境总数 |
+| running_env_count | int | 运行中环境数 |
+| storage_class | string | 根文件系统 StorageClass |
+| shared_storage_class | string | 共享存储 StorageClass |
+
+### CustomImage
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | int64 | |
+| name | string | 镜像名称 |
+| description | string | 镜像说明 |
+| repository | string | 镜像仓库地址 |
+| tag | string | 镜像标签 |
+| image_ref | string | 完整镜像引用 |
+| status | string | `queued` / `preparing` / `building` / `verifying` / `ready` / `failed` / `retired` / `purged` |
+| base_image_ref | string | 基础镜像引用 |
+| base_image_digest | string | 基础镜像 digest |
+| architecture | string | 镜像架构 |
+| manifest_digest | string | manifest digest |
+| config_digest | string | config digest |
+| layer_digest | string | layer digest |
+| compressed_size | int64 | 压缩大小（字节） |
+| uncompressed_size | int64 | 未压缩大小（字节） |
+| source_snapshot_id | int64 | 来源快照 ID |
+| source_snapshot_name | string | 来源快照名称 |
+| source_env_id | int64 | 来源环境 ID |
+| source_env_name | string | 来源环境名称 |
+| source_env_namespace | string | 来源环境命名空间 |
+| source_env_pod_name | string | 来源环境 Pod 名 |
+| source_template_id | int64 | 来源模板 ID |
+| source_template_name | string | 来源模板名称 |
+| created_by | int64 | 创建者用户 ID |
+| created_by_name | string | 创建者用户名 |
+| created_at | time.Time | 创建时间 |
+| started_at | *time.Time，可选 | 构建开始时间 |
+| finished_at | *time.Time，可选 | 构建结束时间 |
+| build_job_namespace | string | 构建 Job 命名空间 |
+| build_job_name | string | 构建 Job 名称 |
+| build_pvc_name | string | 构建 PVC 名称 |
+| error | string | 构建错误信息 |
+| retired_at | *time.Time，可选 | 下架时间 |
+| retired_by_name | string，可选 | 下架操作人 |
+| purged_at | *time.Time，可选 | 物理删除时间 |
+| purged_by_name | string，可选 | 删除操作人 |
+| template_refs | int | 引用该镜像的模板数 |
+| env_refs | int | 引用该镜像的环境数 |
+
+### SourceSnapshot
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| snapshot_id | int64 | 快照 ID |
+| snapshot_name | string | 快照名称 |
+| description | string | 快照描述 |
+| k8s_name | string | K8s 快照资源名称 |
+| status | string | 快照状态 |
+| size_bytes | int64 | 快照大小（字节） |
+| created_at | time.Time | 创建时间 |
+| env_id | int64 | 来源环境 ID |
+| env_name | string | 来源环境名称 |
+| pod_name | string | 来源 Pod 名 |
+| pvc_name | string | 来源 PVC 名 |
+| namespace | string | 来源命名空间 |
+| user_id | int64 | 所属用户 ID |
+| username | string | 所属用户名 |
+| template_id | int64 | 来源模板 ID |
+| template_name | string | 来源模板名称 |
+| image | string | 环境镜像引用 |
+| rootpv | bool | 是否持久化根文件系统 |
+| buildable | bool | 是否可用于制作镜像 |
+| build_block_reason | string，可选 | 不可制作的原因 |
+| active_builds | int | 正在使用该快照的构建数 |
 
 ## 2. 公开接口
 
@@ -123,51 +410,56 @@
 |---|---|---|
 | `GET /api/version` | — | `{version}` |
 | `GET /api/healthz` | — | `{status:"ok", time}`；DB 异常返回 503 |
-| `POST /api/auth/login` | `{username, password}` | `{token, user: User}`；401 密码错误，403 账号禁用 |
-| `GET /api/events` | WebSocket，可选 `?token=` | 服务端先发 `{type:"ready"}`，之后 `{type:"change", scopes:[...], ts}`；scope ∈ environments / env / ports / snapshots / storages / unit / units / users / templates / settings / images / audit / overview |
+| `POST /api/auth/login` | `{username, password}` | 200 `{token, user: User}`；401 用户名或密码错误，403 账号禁用 |
+| `GET /api/events` | WebSocket，可选 `?token=` | 服务端先发 `{type:"ready"}`，之后 `{type:"change", scopes:[...], ts}`；30s Ping 保活 |
+
+`/api/events` 的 scope 取值：`environments` / `env` / `ports` / `snapshots` / `storages` / `users` / `templates` / `settings` / `images` / `audit` / `overview`。
 
 ## 3. 当前用户
 
 | 接口 | 请求 | 响应 |
 |---|---|---|
-| `GET /api/me` | — | `{user: User, memberships: Membership[]}` |
+| `GET /api/me` | — | `{user: User}` |
 | `POST /api/me/password` | `{old_password, new_password}`（新密码 ≥8 位） | `{message:"密码已更新"}` |
+| `POST /api/auth/logout` | 可选 `{scopes:[{env_id, kind}]}`（≤100 项，`kind` ∈ vnc/coder/jupyter） | `{status:"ok"}`；清除 `rp_proxy_session` 及所列路径的旧 `rp_proxy` Cookie |
 
 ## 4. 基础数据（登录用户）
 
-| 接口 | 响应 |
-|---|---|
-| `GET /api/templates` | `Template[]`（仅启用） |
-| `GET /api/template-categories` | `TemplateCategory[]`（`{id, code, name, sort, ref_count}`） |
-| `POST /api/template-categories` | 201 `TemplateCategory`；请求 `{name}`（≤20 字，全局重名返回 409）；`code` 由服务端生成 `cat-` + 6 位随机十六进制；需平台管理员或任一团队管理员 |
-| `GET /api/platform-settings` | `{ephemeral_storage_mi, allow_ephemeral}` |
+| 接口 | 请求 | 响应 |
+|---|---|---|
+| `GET /api/templates` | — | `Template[]`（仅启用；平台管理员看全部启用模板，普通用户看平台模板 + 自己的个人模板） |
+| `GET /api/personal-templates` | — | `Template[]`（本人创建的个人模板，含停用） |
+| `POST /api/personal-templates` | `Template` | 201 `Template`；`scope` 固定 `personal`，非平台管理员必须绑定自己的自定义镜像 |
+| `PATCH /api/personal-templates/{id}` | `Template`（部分字段） | 200 `Template`；仅创建者本人，403 无权修改 |
+| `DELETE /api/personal-templates/{id}` | — | `{message:"模板已删除"}`；仅创建者本人 |
+| `GET /api/template-categories` | — | `TemplateCategory[]` |
+| `POST /api/template-categories` | `{name}`（≤20 字，全局重名 409） | 201 `TemplateCategory`；平台管理员；`code` 由服务端生成 `cat-` + 6 位随机十六进制 |
+| `GET /api/platform-settings` | — | `{ephemeral_storage_mi, allow_ephemeral, max_env_cpu_milli, max_env_mem_mi, max_env_storage_gi}` |
+
+模板校验规则（`validateTemplate`）：`category_id > 0`、名称与镜像非空、默认 CPU/内存 > 0、`rootpv` 或 `ephemeral` 至少选一、持久化模板 `storage_gi > 0`、四个系统端口均在 1–65535、自定义服务 ≤20 个（名称 ≤40 字且不与系统服务重名、端口不与系统端口冲突、描述 ≤200 字）。绑定自定义镜像时 `image` 固定为 `repository@digest`，`image_display` 为 `repository:tag`，仅 `ready` 且含 digest 的镜像可选。
 
 ## 5. 科研环境
 
 ### 列表
 
 `GET /api/environments` → `Environment[]`
-- 平台管理员返回全平台；普通用户只返回自己的环境。
+- 平台管理员默认返回全平台；加 `?mine=1` 仅返回自己的环境。普通用户只返回自己的环境。
 
 ### 创建
 
-`POST /api/environments`（平台管理员禁止新建）
+`POST /api/environments`（登录用户均可创建）
 
 ```json
 {
-  "unit_id": 0,
   "template_id": 1,
   "name": "",
   "cpu_milli": 1000,
   "mem_mi": 2048,
   "storage_gi": 10,
   "root_password": "",
-  "vnc_password": "",
   "graphical": true,
   "coder_enabled": false,
   "jupyter_enabled": false,
-  "coder_password": "",
-  "jupyter_password": "",
   "shm_enabled": false,
   "shm_mi": 0,
   "rootpv": true,
@@ -178,120 +470,98 @@
 }
 ```
 
-- `unit_id` 可省略，服务端按成员关系确定所属团队。
-- `name` 留空时按「用户名-哈希」自动生成主机名；规格省略时取模板默认值。
-- `services` 省略表示全部启用；密码省略则随机生成（root 6–64 位、VNC 6–8 位、Coder/Jupyter ≤8 位字母数字）。
-- `shared_storage_id` 可为个人共享存储或本团队的团队共享存储；团队共享存储仅其创建者可选择 `shared_read_only=false`，其他成员强制只读。
+- `name` 留空时按「用户名-5 位 hash」自动生成主机名（最长 48 字符，小写字母/数字/连字符，不能以 `svc-` 开头）；规格省略时取模板默认值。
+- `root_password` 留空随机生成 14 位；填写须为 6–64 位可见 ASCII 字符。VNC / Coder / Jupyter 密码由服务端随机生成 8 位。
+- `services` 省略表示全部启用；仅 `name` 和 `enabled` 生效，端口与描述以模板为准。
+- `graphical` / `coder_enabled` / `jupyter_enabled` 受模板能力上限约束，模板关闭的服务强制关闭。
+- `rootpv`（持久化）与 `ephemeral`（临时）模式由模板决定可选项；临时模式需平台开启 `allow_ephemeral`。
+- 单环境 CPU/内存不得超过所属用户的个人资源上限，且须大于 0；存储不得超过用户配额。
+- `shared_storage_id` 可选本人个人共享存储或公共共享存储；公共存储仅创建者可 `shared_read_only=false`，其他用户强制只读。
 - 响应 201 `EnvironmentView`（含 ssh/vnc/coder/jupyter 连接与密码）。
 
-### 详情
+### 详情 / 编辑
 
-`GET /api/environments/{id}` → `EnvironmentView`
+| 接口 | 说明 |
+|---|---|
+| `GET /api/environments/{id}` | → `EnvironmentView` |
+| `PATCH /api/environments/{id}` | 仅停止状态可编辑；响应 `EnvironmentView` |
 
-### 编辑
+编辑请求字段（均可选，缺省沿用原值）：`name`、`cpu_milli`、`mem_mi`、`storage_gi`、`root_password`、`graphical`、`coder_enabled`、`jupyter_enabled`、`shm_enabled`、`shm_mi`、`rootpv`、`services`、`shared_storage_id`、`shared_mount_path`、`shared_read_only`。
 
-`PATCH /api/environments/{id}`（仅停止状态可编辑）
-
-```json
-{
-  "name": "保持原值",
-  "cpu_milli": 1000,
-  "mem_mi": 2048,
-  "storage_gi": 10,
-  "root_password": "",
-  "vnc_password": "",
-  "graphical": true,
-  "coder_enabled": true,
-  "jupyter_enabled": true,
-  "coder_password": "",
-  "jupyter_password": "",
-  "shm_enabled": true,
-  "shm_mi": 512,
-  "rootpv": true,
-  "services": [{"name": "app", "enabled": false}],
-  "shared_storage_id": 0,
-  "shared_mount_path": "/mnt/share",
-  "shared_read_only": true
-}
-```
-
-- 主机名与 `rootpv` 创建后不可修改；存储只能增加；`services` 仅切换已有项的启用状态。
-- 响应 `EnvironmentView`。
+- 主机名称与 `rootpv` 模式创建后不可修改；存储只能增加；`services` 仅切换已有项的启用状态。
 
 ### 启停与删除
 
-| 接口 | 请求 | 响应 |
-|---|---|---|
-| `POST /api/environments/{id}/stop` | — | `EnvironmentView`（status=stopped） |
-| `POST /api/environments/{id}/start` | — | `EnvironmentView` |
-| `DELETE /api/environments/{id}` | — | `{message:"环境已删除"}` |
+| 接口 | 响应 |
+|---|---|
+| `POST /api/environments/{id}/stop` | `EnvironmentView`（status=stopped） |
+| `POST /api/environments/{id}/start` | `EnvironmentView` |
+| `DELETE /api/environments/{id}` | `{message:"环境已删除，持久化数据已清理"}`；有快照正在用于制作镜像时 409 |
 
 ### 连接
 
 | 接口 | 说明 |
 |---|---|
-| `GET /api/environments/{id}/webssh?token=&cols=120&rows=32` | WebSocket。cols 20–500、rows 5–200（默认 120×32）。服务端先发 `{"type":"ready","message":"WebSSH 已连接"}`，异常发 `{"type":"error","message":…}`；客户端二进制帧为键盘输入，文本帧 `{"type":"resize","cols":…,"rows":…}`；服务端二进制帧为终端输出 |
-| `POST /api/environments/{id}/proxy-session/{kind}` | kind ∈ vnc/coder/jupyter；响应 `{status:"ok"}` 并下发 `Set-Cookie: rp_proxy`（HttpOnly，Path 限定该服务，有效期 12h） |
-| `*/api/environments/{id}/vnc/…` | noVNC 反向代理，按 Cookie 校验；环境未运行 409，未启用该服务 404 |
+| `GET /api/environments/{id}/webssh?token=&cols=120&rows=32` | WebSocket。`cols` 20–500、`rows` 5–200（默认 120×32）。服务端先发 `{"type":"ready","message":"WebSSH 已连接"}`，异常发 `{"type":"error","message":…}`；客户端二进制帧为键盘输入，文本帧 `{"type":"resize","cols":…,"rows":…}`；服务端二进制帧为终端输出 |
+| `POST /api/environments/{id}/proxy-session/{kind}` | `kind` ∈ vnc/coder/jupyter；响应 `{status:"ok"}` 并下发 `Set-Cookie: rp_proxy_session`（HttpOnly，Path `/api/environments`，有效期 12h，HTTPS 下 Secure）。环境未运行 409，未启用该服务 400 |
+| `*/api/environments/{id}/vnc/…` | noVNC 反向代理，按 `rp_proxy_session` Cookie 校验；无会话 401，环境未运行 409，未启用 404 |
 | `*/api/environments/{id}/coder/…` | CodeServer 反向代理，同上 |
 | `*/api/environments/{id}/jupyter/…` | Jupyter 反向代理，同上 |
 
-### 端口映射（自定义端口上限 5 个）
+### 端口映射（自定义端口上限 2 个）
 
 | 接口 | 请求 | 响应 |
 |---|---|---|
 | `GET /api/environments/{id}/ports` | — | `PortListView` |
-| `POST /api/environments/{id}/ports` | `{container_port, protocol}`（协议 TCP/UDP，默认 TCP） | 201 `PortMapping` |
-| `DELETE /api/environments/{id}/ports/{pid}` | — | `{message:"端口映射已删除"}` |
+| `POST /api/environments/{id}/ports` | `{container_port, protocol}`（端口 1–65535，协议 TCP/UDP，默认 TCP） | 201 `PortMapping`；图形环境禁止占用 VNC 端口；超出上限 400 |
+| `DELETE /api/environments/{id}/ports/{pid}` | — | `{message:"端口映射已删除"}`；不存在 404 |
 
 ### 快照（仅持久化环境，单环境最多 5 个）
 
 | 接口 | 请求 | 响应 |
 |---|---|---|
-| `GET /api/environments/{id}/snapshots` | — | `Snapshot[]` |
-| `POST /api/environments/{id}/snapshots` | `{name, description}`（名称 ≤64，描述 ≤500；环境须已停止：`desired_state=stopped` 且 `status=stopped`，否则返回 400） | 201 `Snapshot`（status=creating，异步轮询至 ready/error） |
-| `DELETE /api/environments/{id}/snapshots/{sid}` | — | `{message:"快照已删除"}` |
-| `POST /api/environments/{id}/snapshots/{sid}/restore` | —（环境须已停止） | `{message}` |
+| `GET /api/environments/{id}/snapshots` | — | `Snapshot[]`；临时环境返回 400 |
+| `POST /api/environments/{id}/snapshots` | `{name, description}`（名称 ≤64 且非空，描述 ≤500；环境须已停止） | 201 `Snapshot`（status=creating，异步轮询至 ready/error）；重名 409 |
+| `DELETE /api/environments/{id}/snapshots/{sid}` | — | `{message:"快照已删除"}`；正用于制作镜像时 409 |
+| `POST /api/environments/{id}/snapshots/{sid}/restore` | —（环境须已停止，快照须 ready） | `{message}` |
 
 ### 可挂载共享存储
 
-`GET /api/environments/{id}/shared-storages` → 该环境所属用户的个人共享存储 + 该团队下的团队共享存储（`SharedStorage[]`）
+`GET /api/environments/{id}/shared-storages` → 该环境所属用户的个人共享存储 + 全部公共共享存储（`SharedStorage[]`）
 
-## 6. 共享存储（平台管理员不可用）
+## 6. 共享存储
 
-| 接口 | 请求 | 响应 |
-|---|---|---|
-| `GET /api/shared-storages` | — | 当前用户的个人 `SharedStorage[]`（含 `scope=personal`、pvc_status） |
-| `POST /api/shared-storages` | `{name, size_gi}`（名称 2–32 位小写字母/数字/连字符） | 201 `SharedStorage` |
-| `PATCH /api/shared-storages/{id}` | `{size_gi}`（只能扩容） | `SharedStorage` |
-| `DELETE /api/shared-storages/{id}` | — | `{message:"共享存储已删除"}` |
-| `GET /api/unit-shared-storages` | — | 当前用户所属团队的 `SharedStorage[]`（`scope=unit`） |
-| `POST /api/unit-shared-storages` | `{name, size_gi}`（仅团队管理员；占用团队未分配存储额度：团队上限 − 成员配额合计 − 已有团队共享存储，不可超分，不占用个人配额） | 201 `SharedStorage` |
-| `PATCH /api/unit-shared-storages/{id}` | `{size_gi}`（仅创建者；只能扩容；同样校验团队未分配存储额度） | `SharedStorage` |
-| `DELETE /api/unit-shared-storages/{id}` | —（仅创建者） | `{message:"共享存储已删除"}` |
-
-团队共享存储仅创建者可在环境中读写挂载并扩容/删除，本团队其他成员只能只读挂载；环境创建/编辑时非创建者传入 `shared_read_only=false` 返回 400。
-
-## 7. 团队内管理（平台管理员 / 该团队的管理员）
+个人共享存储（`scope=personal`）对所有登录用户开放；公共共享存储（`scope=public`）仅平台管理员可创建/编辑/删除。
 
 | 接口 | 请求 | 响应 |
 |---|---|---|
-| `GET /api/units/{id}` | — | `{unit: Unit, unit_usage: Usage, is_unit_admin: bool}`；非平台管理员额外返回 `membership`, `my_usage` |
-| `GET /api/units/{id}/members` | — | `Membership[]` |
-| `POST /api/units/{id}/members` | `{username, display_name, email, password, role(unit_admin/member), cpu_milli, mem_mi, storage_gi}` | 201 `Membership` |
-| `PATCH /api/units/{id}/members/{uid}` | `{role, cpu_milli, mem_mi, storage_gi, password?, display_name?}` | `Membership` |
-| `DELETE /api/units/{id}/members/{uid}` | — | `{message:"成员已移除"}` |
-| `GET /api/units/{id}/environments` | — | `Environment[]` |
-| `GET /api/units/{id}/templates` | — | 本团队模板 `Template[]`（含停用） |
-| `POST /api/units/{id}/templates` | `Template`（`scope=unit`、`unit_id` 由后端强制写入） | 201 `Template` |
-| `PATCH /api/units/{id}/templates/{tid}` | `Template` | `Template`（仅可编辑本团队模板） |
-| `DELETE /api/units/{id}/templates/{tid}` | — | `{message:"模板已删除"}` |
+| `GET /api/shared-storages` | — | 当前用户的个人 `SharedStorage[]`（含 `pvc_status`） |
+| `POST /api/shared-storages` | `{name, size_gi}`（名称 2–32 位小写字母/数字/连字符，首尾为字母或数字；大小 >0 GiB） | 201 `SharedStorage`；重名或 PVC 名冲突 409 |
+| `PATCH /api/shared-storages/{id}` | `{size_gi}`（只能扩容） | `SharedStorage`；无权 403，不存在 404 |
+| `DELETE /api/shared-storages/{id}` | — | `{message:"共享存储已删除"}`；无权 403，被引用 409 |
+| `GET /api/public-storages` | — | 全部公共 `SharedStorage[]`（登录用户） |
+| `POST /api/public-storages` | `{name, size_gi}`（同个人存储校验） | 201 `SharedStorage`；平台管理员 |
+| `PATCH /api/public-storages/{id}` | `{size_gi}`（只能扩容） | `SharedStorage`；平台管理员 |
+| `DELETE /api/public-storages/{id}` | — | `{message:"公共共享存储已删除"}`；平台管理员 |
 
-约束：
+公共共享存储仅创建者可在环境中读写挂载及扩容/删除；其他用户只能只读挂载，环境创建/编辑时传入 `shared_read_only=false` 返回 400。
 
-- 成员配额不得超过团队上限；存储配额不可超分（成员存储配额合计 + 团队共享存储容量 ≤ 团队存储上限）。
-- 团队至少保留 1 名团队管理员。
-- 成员仍有环境或共享存储时不可移除。
+## 7. 自定义镜像
+
+查看/管理限**创建者本人**（含平台管理员，管理员也不可查看或操作他人创建的镜像）；创建限快照所属用户本人。
+
+| 接口 | 请求 | 响应 |
+|---|---|---|
+| `GET /api/custom-images` | query：`status` 可选（默认排除 `purged`） | `CustomImage[]`；仅返回本人创建的镜像 |
+| `GET /api/custom-images/source-snapshots` | — | `SourceSnapshot[]`（已就绪、可制作的 RootPV 快照，仅本人） |
+| `POST /api/custom-images` | `{snapshot_id, name, description, tag, confirm_publication}` | 202 `CustomImage`（status=queued，后台 Job 异步制作）；每人最多 2 个；功能未启用或仓库未配置 503；未确认发布提示 400 |
+| `GET /api/custom-images/{id}` | — | `CustomImage`；无权 403 |
+| `GET /api/custom-images/{id}/source-template` | — | 原 `Template`；原模板已删除或无权访问 404 |
+| `POST /api/custom-images/{id}/retire` | — | `CustomImage`（下架；仅 `ready` 可用，被模板引用 409） |
+| `POST /api/custom-images/{id}/republish` | — | `CustomImage`（重新上架；仅 `retired` 且含 digest 可用） |
+| `DELETE /api/custom-images/{id}` | — | `CustomImage`（物理删除并标记 `purged`；制作中或被模板/环境引用 409；仓库清理失败 502；tag 永久不可复用） |
+
+模板接口支持 `custom_image_id`：绑定后 `image` 固定为 `repository@digest`，并返回 `image_display`（`repository:tag`）用于展示；环境创建时 `image` 保存 `repository:tag`，同时记录解析后的 digest 供后续制作自定义镜像。制作期间来源快照和来源环境禁止删除。
 
 ## 8. 平台管理员（/api/admin）
 
@@ -299,45 +569,20 @@
 |---|---|---|
 | `GET /api/admin/overview` | — | `Overview` |
 | `GET /api/admin/settings` | — | `PlatformLimits` |
-| `PUT /api/admin/settings` | `PlatformLimits`（CPU/内存/存储 >0 且不小于已分配总量；开启临时环境时 `ephemeral_storage_mi` >0） | `PlatformLimits` |
-| `GET /api/admin/units` | — | `UnitView[]` |
-| `POST /api/admin/units` | `{name, slug, description, cpu_milli, mem_mi, storage_gi, disabled}`（slug 2–32 位小写字母/数字/连字符） | 201 `Unit`（同时创建 K8s namespace、配额与 lxcfs label） |
-| `PATCH /api/admin/units/{id}` | 同 POST | `Unit` |
-| `DELETE /api/admin/units/{id}` | — | `{message:"团队已删除"}`（须无环境与共享存储） |
-| `GET /api/admin/users` | — | `User[]`（含 unit_names） |
-| `POST /api/admin/users` | `{username, password, display_name, email, role(platform_admin/unit_admin/member), unit_id, is_platform_admin}` | 201 `User` |
-| `PATCH /api/admin/users/{id}` | `{display_name, email, is_platform_admin?, disabled?, password?, role?}` | `User` |
-| `DELETE /api/admin/users/{id}` | — | `{message:"用户已删除"}`（须无环境与共享存储，且至少保留 1 名平台管理员） |
+| `PUT /api/admin/settings` | `PlatformLimits`（超分率 1–5，服务端按 worker 节点重新计算 `cpu_milli`/`mem_mi`） | `PlatformLimits`；无可用 worker 或资源不足 400 |
+| `GET /api/admin/users` | — | `User[]`（含个人配额与用量字段） |
+| `POST /api/admin/users` | `{username, password, display_name, email, role, is_platform_admin, cpu_milli, mem_mi, storage_gi}` | 201 `User`；用户名 3–32 位，密码 ≥8 位，`role` ∈ `admin`/`developer`（兼容 `platform_admin`/`unit_admin`/`member` 映射） |
+| `PATCH /api/admin/users/{id}` | `{display_name, email, is_platform_admin?, disabled?, password?, role?, cpu_milli?, mem_mi?, storage_gi?}` | `User`；不能取消自己的管理员权限或禁用自己；配额冲突 409 |
+| `DELETE /api/admin/users/{id}` | — | `{message:"用户已删除"}`；不能删除自己，须保留至少 1 名平台管理员，有环境/共享存储时 409 |
 | `GET /api/admin/templates` | — | `Template[]`（含停用） |
-| `POST /api/admin/templates` | `Template`（全量字段；端口 1–65535，rootpv/ephemeral 至少选一，镜像需带 tag） | 201 `Template` |
-| `PATCH /api/admin/templates/{id}` | `Template`（未传字段沿用原值） | `Template` |
+| `POST /api/admin/templates` | `Template`（`scope` 固定 `platform`） | 201 `Template` |
+| `PATCH /api/admin/templates/{id}` | `Template`（未传字段沿用原值） | `Template`；不存在 404 |
 | `DELETE /api/admin/templates/{id}` | — | `{message:"模板已删除"}` |
-| `DELETE /api/admin/template-categories/{id}` | — | `{id}`；类别仍被任何模板引用时返回 409 |
+| `DELETE /api/admin/template-categories/{id}` | — | `{id}`；类别仍被模板引用时 409，不存在 404 |
 | `PUT /api/admin/template-categories/order` | `{ids:[类别ID按期望顺序全量给出]}` | `TemplateCategory[]`（新顺序）；ids 未覆盖全部类别、重复或含无效 ID 返回 400；服务端按位置写入 `sort=(i+1)*10` |
 | `GET /api/admin/environments` | — | `Environment[]`（全平台） |
-| `GET /api/admin/audit-logs` | query：`page`(≥1)、`page_size`(默认 20，≤500)、`username`、`action`、`keyword`、`from`、`to`(RFC3339) | `{items: AuditLog[], total, page, page_size}` |
-| `DELETE /api/admin/audit-logs` | query：`days`(默认 7，1–3650)、`dry_run=1` | dry_run：`{days, cutoff, count, dry_run:true}`；实际删除：`{days, cutoff, deleted}` |
-
-## 8.1 自定义镜像（查看/管理：平台管理员；创建：团队管理员）
-
-| 接口 | 请求 | 响应 |
-|---|---|---|
-| `GET /api/custom-images` | query：`status` 可选 | `CustomImage[]`；平台管理员看全部，团队管理员看本团队创建的镜像 |
-| `GET /api/custom-images/{id}` | — | `CustomImage` |
-| `GET /api/custom-images/source-snapshots` | — | `SourceSnapshot[]`（已就绪、可制作的 RootPV 环境快照；仅团队管理员，仅返回本团队快照） |
-| `POST /api/custom-images` | `{snapshot_id, name, description, tag, confirm_publication}` | 202 `CustomImage`（status=queued，后台 Job 异步制作；仅快照所属团队的团队管理员，平台管理员返回 403） |
-| `POST /api/custom-images/{id}/retire` | — | `CustomImage`（下架；被模板引用时 409） |
-| `POST /api/custom-images/{id}/republish` | — | `CustomImage`（重新上架；仅 `retired` 状态可用） |
-| `DELETE /api/custom-images/{id}` | — | `CustomImage`（物理删除；被模板或环境引用时 409；tag 永久不可复用） |
-
-平台管理员仍可查看全部自定义镜像、下架/上架/删除镜像以及在平台模板中绑定镜像，但不能创建新镜像（构建会消耗来源团队命名空间的预留资源）。
-
-模板接口新增 `custom_image_id`：选择自定义镜像时由后端把 `image` 固定为镜像 digest，同时返回 `image_display`（`repository:tag`）用于页面展示；环境创建时 `image` 保存外部镜像 tag 地址或自定义镜像的 `repository:tag`，Pod 按该引用拉取镜像，同时记录解析后的 digest 供后续制作自定义镜像使用。
-
-模板可见性：`scope=platform` 的平台模板对所有用户可见；`scope=unit` 的本团队模板仅所属团队成员可见且只能由本团队的管理员维护。
-
-制作期间来源快照和来源环境禁止删除；环境运行不受影响。
-
+| `GET /api/admin/audit-logs` | query：`page`(≥1，默认 1)、`page_size`(默认 20，≤500)、`username`、`action`、`keyword`、`from`、`to`(RFC3339) | `{items: AuditLog[], total, page, page_size}`；时间格式无效 400 |
+| `DELETE /api/admin/audit-logs` | query：`days`(默认 7，1–3650)、`dry_run=1` 或 `true` | dry_run：`{days, cutoff, count, dry_run:true}`；实际删除：`{days, cutoff, deleted}` |
 
 ## 9. 静态资源
 
