@@ -22,7 +22,7 @@
       <el-table-column label="规格" width="170">
         <template #default="{ row }">
           {{ cpuCores(row.cpu_milli) }} 核 / {{ memGiB(row.mem_mi) }} GiB
-          <div class="small muted">{{ row.rootpv ? `RootPV ${gi(row.storage_gi)} GiB` : '临时根目录' }}</div>
+          <div class="small muted">{{ row.rootpv ? `存储 ${gi(row.storage_gi)} GiB` : '临时根目录' }}</div>
           <div v-if="row.shm_enabled" class="small muted">SHM {{ row.shm_mi }} MiB</div>
           <div v-if="row.shared_storage_id" class="small muted">
             共享 {{ row.shared_storage_name || row.shared_pvc_name }} → {{ row.shared_mount_path }}{{ row.shared_read_only ? '（只读）' : '（读写）' }}
@@ -36,13 +36,13 @@
           </el-tooltip>
         </template>
       </el-table-column>
-      <el-table-column label="开启功能" width="160">
+      <el-table-column label="开启功能" width="200">
         <template #default="{ row }">
           <el-tag v-for="name in enabledFeatures(row)" :key="name" size="small" effect="plain"
             style="margin: 2px 4px 2px 0">{{ name }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="端口映射" width="220">
+      <el-table-column label="端口映射" width="180">
         <template #default="{ row }">
           <div v-for="p in nodePortMappings(row)" :key="portKey(p)" class="port-grid-row small">
             <span class="mono">{{ p.container_port }} → {{ p.node_port }}</span>
