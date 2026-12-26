@@ -18,16 +18,16 @@
       </div>
 
       <el-alert type="warning" :closable="false" :show-icon="false" style="margin-bottom: 12px"
-        title="⚠️ 通过 NodePort 暴露的端口，所有人都可以进行访问，请注意安全防范。" />
+        title="⚠️ 通过端口映射暴露的端口，所有人都可以进行访问，请注意安全防范。" />
 
-      <el-table :data="visibleItems" v-loading="loading" empty-text="还没有 NodePort 端口映射">
+      <el-table :data="visibleItems" v-loading="loading" empty-text="还没有端口映射">
         <el-table-column label="容器内端口" width="130">
           <template #default="{ row }">
             <span class="mono">{{ row.container_port }}</span>
             <span class="small muted"> / {{ row.protocol || 'TCP' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="NodePort" width="120">
+        <el-table-column label="外部端口" width="120">
           <template #default="{ row }">
             <el-tag v-if="row.internal" size="small" type="info">内部转发</el-tag>
             <span v-else class="mono">{{ row.node_port || '-' }}</span>
@@ -65,7 +65,7 @@
         <el-form-item label="容器内端口" required>
           <el-input-number v-model="form.container_port" :min="1" :max="65535" :step="1" :precision="0" style="width: 100%" />
           <div class="small muted" style="width: 100%; margin-top: 4px">
-            填写容器内服务监听的端口，例如 Jupyter 8888、TensorBoard 6006
+            填写容器内服务监听的端口
           </div>
         </el-form-item>
         <el-form-item label="协议">
@@ -74,8 +74,8 @@
             <el-option label="UDP" value="UDP" />
           </el-select>
         </el-form-item>
-        <el-form-item label="NodePort">
-          <el-input value="由 Kubernetes 自动分配" disabled />
+        <el-form-item label="外部端口">
+          <el-input value="自动分配" disabled />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -96,12 +96,12 @@ import { copyText } from '@/utils'
 const props = defineProps({ modelValue: Boolean, envId: Number, env: Object })
 const emit = defineEmits(['update:modelValue', 'changed'])
 
-const data = ref({ items: [], max: 5, host: '', count: 0, can_add: true })
+const data = ref({ items: [], max: 2, host: '', count: 0, can_add: true })
 const visibleItems = computed(() => (data.value.items || []).filter((item) => item.node_port > 0))
 const loading = ref(false)
 const addOpen = ref(false)
 const adding = ref(false)
-const form = reactive({ container_port: 8888, protocol: 'TCP' })
+const form = reactive({ container_port: 80, protocol: 'TCP' })
 
 async function load(silent = false) {
   if (!props.envId) return
@@ -124,7 +124,7 @@ function openAdd() {
     ElMessage.warning(`每个环境最多添加 ${data.value.max} 个自定义端口`)
     return
   }
-  form.container_port = 8888
+  form.container_port = 80
   form.protocol = 'TCP'
   addOpen.value = true
 }
@@ -141,7 +141,7 @@ async function create() {
       container_port: port,
       protocol: form.protocol
     })
-    ElMessage.success('端口映射已添加，NodePort 由系统自动分配')
+    ElMessage.success('端口映射已添加，外部端口由系统自动分配')
     addOpen.value = false
     await load()
     emit('changed')
@@ -153,7 +153,7 @@ async function create() {
 async function remove(row) {
   try {
     await ElMessageBox.confirm(
-      `确定删除容器端口 ${row.container_port}（NodePort ${row.node_port}）的映射吗？删除后该端口将无法从外部访问。`,
+      `确定删除容器端口 ${row.container_port}（外部端口 ${row.node_port}）的映射吗？删除后该端口将无法从外部访问。`,
       '删除端口映射',
       { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消', confirmButtonClass: 'el-button--danger' }
     )

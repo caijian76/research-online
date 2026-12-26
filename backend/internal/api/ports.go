@@ -14,7 +14,7 @@ import (
 	"research-platform/backend/internal/models"
 )
 
-const maxCustomPorts = 5
+const maxCustomPorts = 2
 
 func (s *Server) handleListPorts(w http.ResponseWriter, r *http.Request, u *models.User) {
 	env := s.getEnvForAction(w, r, u)
