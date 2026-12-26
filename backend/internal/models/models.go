@@ -325,6 +325,36 @@ type CustomImage struct {
 	EnvRefs            int        `json:"env_refs"`
 }
 
+type HelpDoc struct {
+	ID            int64     `json:"id"`
+	Slug          string    `json:"slug"`
+	Title         string    `json:"title"`
+	GroupName     string    `json:"group_name"`
+	Sort          int       `json:"sort"`
+	Content       string    `json:"content"`
+	Published     bool      `json:"published"`
+	UpdatedBy     int64     `json:"updated_by"`
+	UpdatedByName string    `json:"updated_by_name,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+type HelpDocGroup struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	Sort int    `json:"sort"`
+}
+
+type HelpAsset struct {
+	ID             int64     `json:"id"`
+	Filename       string    `json:"filename"`
+	ContentType    string    `json:"content_type"`
+	SizeBytes      int64     `json:"size_bytes"`
+	UploadedBy     int64     `json:"uploaded_by"`
+	UploadedByName string    `json:"uploaded_by_name,omitempty"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
 type SourceSnapshot struct {
 	SnapshotID       int64     `json:"snapshot_id"`
 	SnapshotName     string    `json:"snapshot_name"`

@@ -131,6 +131,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/admin/environments", s.withAdmin(s.handleAdminListEnvironments))
 	mux.HandleFunc("GET /api/admin/audit-logs", s.withAdmin(s.handleListAuditLogs))
 	mux.HandleFunc("DELETE /api/admin/audit-logs", s.withAdmin(s.handleDeleteAuditLogs))
+	mux.HandleFunc("GET /api/help/docs", s.withAuth(s.handleListHelpDocs))
+	mux.HandleFunc("GET /api/help/docs/{slug}", s.withAuth(s.handleGetHelpDoc))
+	mux.HandleFunc("GET /api/admin/help/docs", s.withAdmin(s.handleAdminListHelpDocs))
+	mux.HandleFunc("POST /api/admin/help/docs", s.withAdmin(s.handleCreateHelpDoc))
+	mux.HandleFunc("PATCH /api/admin/help/docs/{id}", s.withAdmin(s.handleUpdateHelpDoc))
+	mux.HandleFunc("DELETE /api/admin/help/docs/{id}", s.withAdmin(s.handleDeleteHelpDoc))
+	mux.HandleFunc("PUT /api/admin/help/groups/order", s.withAdmin(s.handleUpdateHelpDocGroupsOrder))
+	mux.HandleFunc("GET /api/help/assets/{filename}", s.handleGetHelpAsset)
+	mux.HandleFunc("POST /api/admin/help/images", s.withAdmin(s.handleUploadHelpImage))
+	mux.HandleFunc("GET /api/admin/help/images", s.withAdmin(s.handleListHelpImages))
+	mux.HandleFunc("DELETE /api/admin/help/images/{id}", s.withAdmin(s.handleDeleteHelpImage))
 
 	mux.Handle("/", s.webFS)
 	return s.broadcastMiddleware(logMiddleware(mux))
@@ -217,6 +228,9 @@ func scopesForWrite(method, path string) []string {
 	// 平台设置
 	case path == "/api/admin/settings":
 		return []string{"settings", "overview"}
+	// 帮助文档
+	case strings.HasPrefix(path, "/api/admin/help"):
+		return []string{"help"}
 	}
 	return nil
 }

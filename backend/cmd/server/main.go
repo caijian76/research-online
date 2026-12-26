@@ -54,6 +54,14 @@ func main() {
 	if err := database.Seed(ctx, cfg.AdminUsername, cfg.AdminPassword); err != nil {
 		log.Fatalf("seed database: %v", err)
 	}
+	if err := database.SeedHelpDocs(ctx, db.DefaultHelpDocs()); err != nil {
+		log.Fatalf("seed help docs: %v", err)
+	}
+	if err := database.SyncHelpDocGroups(ctx, []string{
+		"简介", "快速开始", "使用指南", "平台管理", "运维部署", "开发者参考", "API 参考",
+	}); err != nil {
+		log.Fatalf("sync help doc groups: %v", err)
+	}
 	log.Printf("database ready, platform admin user: %s", cfg.AdminUsername)
 
 	kc, err := kube.New(cfg.StorageClass, cfg.SharedStorageClass, cfg.PublicHost, cfg.UnitNSPrefix, cfg.WorkspaceNamespace)

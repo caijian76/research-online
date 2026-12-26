@@ -3,6 +3,7 @@ import { useAuth } from '@/stores/auth'
 
 const routes = [
   { path: '/login', component: () => import('@/views/Login.vue'), meta: { public: true } },
+  { path: '/help', name: 'help', component: () => import('@/views/HelpDocs.vue') },
   { path: '/webssh/:id', name: 'webssh', component: () => import('@/views/WebSSH.vue') },
   {
     path: '/',
@@ -20,6 +21,7 @@ const routes = [
       { path: 'images', name: 'images', component: () => import('@/views/CustomImages.vue') },
       { path: 'settings', name: 'settings', component: () => import('@/views/Settings.vue'), meta: { admin: true } },
       { path: 'audit-logs', name: 'audit-logs', component: () => import('@/views/AuditLogs.vue'), meta: { admin: true } },
+      { path: 'help/admin', name: 'help-admin', component: () => import('@/views/HelpAdmin.vue'), meta: { admin: true } },
       { path: 'password', name: 'password', component: () => import('@/views/Password.vue') }
     ]
   },

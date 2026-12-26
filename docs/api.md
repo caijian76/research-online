@@ -404,6 +404,44 @@ Coder / Jupyter 共用此结构。
 | build_block_reason | string，可选 | 不可制作的原因 |
 | active_builds | int | 正在使用该快照的构建数 |
 
+### HelpDoc
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | int64 | 文档 ID |
+| slug | string | 文档标识，仅小写字母、数字和连字符，唯一 |
+| title | string | 文档标题 |
+| group_name | string | 侧栏分组名称 |
+| sort | int | 组内排序值 |
+| content | string | Markdown 原文，上限 512KB |
+| published | bool | 是否已发布（草稿仅管理员可见） |
+| updated_by | int64 | 最后编辑人 ID |
+| updated_by_name | string，可选 | 最后编辑人名称 |
+| created_at | time.Time | 创建时间 |
+| updated_at | time.Time | 更新时间 |
+
+### HelpDocGroup
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | int64 | 分组 ID |
+| name | string | 分组名称，唯一 |
+| sort | int | 侧栏分组排序值 |
+
+### HelpAsset
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | int64 | 图片 ID |
+| filename | string | 32 位随机 hex + 扩展名，作为图片 URL 与访问凭证 |
+| content_type | string | `image/png` / `image/jpeg` / `image/webp` / `image/gif` |
+| size_bytes | int64 | 图片字节数 |
+| uploaded_by | int64 | 上传人 ID |
+| uploaded_by_name | string，可选 | 上传人名称 |
+| created_at | time.Time | 上传时间 |
+
+> 图片二进制存储于 `help_assets.data`（`bytea`），按 `sha256` 去重；列表与详情接口不返回二进制。
+
 ## 2. 公开接口
 
 | 接口 | 请求 | 响应 |
@@ -413,7 +451,7 @@ Coder / Jupyter 共用此结构。
 | `POST /api/auth/login` | `{username, password}` | 200 `{token, user: User}`；401 用户名或密码错误，403 账号禁用 |
 | `GET /api/events` | WebSocket，可选 `?token=` | 服务端先发 `{type:"ready"}`，之后 `{type:"change", scopes:[...], ts}`；30s Ping 保活 |
 
-`/api/events` 的 scope 取值：`environments` / `env` / `ports` / `snapshots` / `storages` / `users` / `templates` / `settings` / `images` / `audit` / `overview`。
+`/api/events` 的 scope 取值：`environments` / `env` / `ports` / `snapshots` / `storages` / `users` / `templates` / `settings` / `images` / `audit` / `overview` / `help`。
 
 ## 3. 当前用户
 
@@ -583,7 +621,27 @@ Coder / Jupyter 共用此结构。
 | `GET /api/admin/environments` | — | `Environment[]`（全平台） |
 | `GET /api/admin/audit-logs` | query：`page`(≥1，默认 1)、`page_size`(默认 20，≤500)、`username`、`action`、`keyword`、`from`、`to`(RFC3339) | `{items: AuditLog[], total, page, page_size}`；时间格式无效 400 |
 | `DELETE /api/admin/audit-logs` | query：`days`(默认 7，1–3650)、`dry_run=1` 或 `true` | dry_run：`{days, cutoff, count, dry_run:true}`；实际删除：`{days, cutoff, deleted}` |
+| `GET /api/admin/help/docs` | — | `{docs: HelpDoc[], groups: HelpDocGroup[]}`（含草稿） |
+| `POST /api/admin/help/docs` | `{slug, title, group_name, sort, content, published}` | 201 `{doc: HelpDoc}`；slug 非法或内容超 512KB 返回 400，slug 重复 409 |
+| `PATCH /api/admin/help/docs/{id}` | `{slug, title, group_name, sort, content, published}` | 200 `{doc: HelpDoc}`；不存在 404，slug 重复 409 |
+| `DELETE /api/admin/help/docs/{id}` | — | `{status:"ok"}`；不存在 404 |
+| `PUT /api/admin/help/groups/order` | `{names: [分组名按期望顺序全量给出]}` | 200 `{groups: HelpDocGroup[]}`；names 为空、超过 100 个或含重复/空名称返回 400；未列出的现存分组按名称追加到末尾 |
+| `POST /api/admin/help/images` | `multipart/form-data`，字段 `file`，≤5MB | 201 `{asset: HelpAsset, url: "/api/help/assets/<filename>"}`；按魔数校验 PNG/JPEG/WebP/GIF，非法或超限 400；按 sha256 去重复用 |
+| `GET /api/admin/help/images` | — | `{assets: HelpAsset[]}`（仅元数据，按 id 倒序） |
+| `DELETE /api/admin/help/images/{id}` | — | `{status:"ok"}`；图片仍被帮助文档引用时 409，不存在 404 |
 
-## 9. 静态资源
+## 9. 帮助文档（登录用户）
+
+帮助页仅登录用户可访问（接口需 `Authorization: Bearer <token>`），只返回已发布文档；草稿仅平台管理员可通过 `/api/admin/help/docs` 与单篇接口查看。
+
+| 接口 | 请求 | 响应 |
+|---|---|---|
+| `GET /api/help/docs` | — | `{docs: HelpDoc[], groups: HelpDocGroup[]}`（仅已发布文档；文档按 `group_name, sort, id`，分组按 `groups` 顺序） |
+| `GET /api/help/docs/{slug}` | — | `{doc: HelpDoc}`；不存在或未发布 404 |
+| `GET /api/help/assets/{filename}` | — | 图片二进制；`Content-Type` 为实际类型，`Cache-Control: public, max-age=31536000, immutable`；文件名须为 32 位 hex + 合法扩展名，否则 404 |
+
+> 图片 GET 接口公开，依靠不可枚举的 32 位随机文件名作访问凭证（`<img>` 无法携带 Bearer 头）；上传与删除仅限平台管理员，写操作写入审计日志并广播 `help` scope。
+
+## 10. 静态资源
 
 除 `/api/` 前缀外的其余路径由 SPA handler 兜底，返回 `web/index.html`；`/api/` 下未匹配的路径返回 404。

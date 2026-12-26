@@ -28,6 +28,9 @@
         <el-menu-item index="/images">
           <el-icon><Box /></el-icon><span>自定义镜像</span>
         </el-menu-item>
+        <div class="menu-external" role="button" tabindex="0" @click="openHelpTab" @keydown.enter="openHelpTab">
+          <el-icon><QuestionFilled /></el-icon><span>帮助文档</span>
+        </div>
 
         <template v-if="auth.isAdmin">
           <div class="menu-group">平台管理</div>
@@ -51,6 +54,9 @@
           </el-menu-item>
           <el-menu-item index="/audit-logs">
             <el-icon><Document /></el-icon><span>审计日志</span>
+          </el-menu-item>
+          <el-menu-item index="/help/admin">
+            <el-icon><EditPen /></el-icon><span>帮助文档管理</span>
           </el-menu-item>
         </template>
       </el-menu>
@@ -124,6 +130,8 @@ const titles = {
   images: '自定义镜像',
   settings: '平台设置',
   'audit-logs': '审计日志',
+  'help-admin': '帮助文档管理',
+  help: '帮助文档',
   password: '修改密码'
 }
 const pageTitle = computed(() => {
@@ -131,6 +139,10 @@ const pageTitle = computed(() => {
   return titles[route.name] || '科研云平台(容器版)'
 })
 const initial = computed(() => (auth.user?.display_name || auth.user?.username || '?').slice(0, 1).toUpperCase())
+
+function openHelpTab() {
+  window.open('/help', '_blank', 'noopener,noreferrer')
+}
 
 function onCommand(cmd) {
   if (cmd === 'logout') {
@@ -143,6 +155,16 @@ function onCommand(cmd) {
 </script>
 
 <style scoped>
+.menu-external {
+  display: flex; align-items: center; height: 44px; border-radius: 8px;
+  padding: 0 20px; margin: 0 8px; color: #cbd5e1; cursor: pointer;
+  font-size: 14px; user-select: none;
+}
+.menu-external:hover { background: #172033; color: #fff; }
+@media (max-width: 900px) {
+  .menu-external { padding: 0; justify-content: center; }
+  .menu-external span { display: none; }
+}
 .menu-group {
   color: #475569; font-size: 11px; padding: 16px 20px 6px; letter-spacing: 1px; text-transform: uppercase;
 }

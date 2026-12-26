@@ -119,7 +119,13 @@ const actionLabels = {
   create_public_storage: '创建公共共享存储',
   update_public_storage: '扩容公共共享存储',
   delete_public_storage: '删除公共共享存储',
-  delete_audit_logs: '清理审计日志'
+  delete_audit_logs: '清理审计日志',
+  help_doc_create: '新建帮助文档',
+  help_doc_update: '编辑帮助文档',
+  help_doc_delete: '删除帮助文档',
+  help_doc_groups_reorder: '调整帮助文档分组顺序',
+  help_image_upload: '上传帮助文档图片',
+  help_image_delete: '删除帮助文档图片'
 }
 
 const shortcuts = [

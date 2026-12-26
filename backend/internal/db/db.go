@@ -271,6 +271,36 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 	detail TEXT NOT NULL DEFAULT '',
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS help_docs (
+	id BIGSERIAL PRIMARY KEY,
+	slug TEXT UNIQUE NOT NULL,
+	title TEXT NOT NULL,
+	group_name TEXT NOT NULL DEFAULT '使用指南',
+	sort INT NOT NULL DEFAULT 0,
+	content TEXT NOT NULL DEFAULT '',
+	published BOOLEAN NOT NULL DEFAULT TRUE,
+	updated_by BIGINT NOT NULL DEFAULT 0,
+	updated_by_name TEXT NOT NULL DEFAULT '',
+	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+	updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_help_docs_order ON help_docs(group_name, sort, id);
+CREATE TABLE IF NOT EXISTS help_doc_groups (
+	id BIGSERIAL PRIMARY KEY,
+	name TEXT UNIQUE NOT NULL,
+	sort INT NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS help_assets (
+	id BIGSERIAL PRIMARY KEY,
+	filename TEXT UNIQUE NOT NULL,
+	sha256 TEXT UNIQUE NOT NULL,
+	content_type TEXT NOT NULL,
+	size_bytes BIGINT NOT NULL,
+	data BYTEA NOT NULL,
+	uploaded_by BIGINT NOT NULL DEFAULT 0,
+	uploaded_by_name TEXT NOT NULL DEFAULT '',
+	created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 `
 
 func (d *DB) Migrate(ctx context.Context) error {
