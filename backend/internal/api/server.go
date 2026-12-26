@@ -82,6 +82,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/custom-images/source-snapshots", s.withAuth(s.handleListImageSourceSnapshots))
 	mux.HandleFunc("POST /api/custom-images", s.withAuth(s.handleCreateCustomImage))
 	mux.HandleFunc("GET /api/custom-images/{id}", s.withAuth(s.handleGetCustomImage))
+	mux.HandleFunc("GET /api/custom-images/{id}/source-template", s.withAuth(s.handleGetCustomImageSourceTemplate))
 	mux.HandleFunc("POST /api/custom-images/{id}/retire", s.withAuth(s.handleRetireCustomImage))
 	mux.HandleFunc("POST /api/custom-images/{id}/republish", s.withAuth(s.handleRepublishCustomImage))
 	mux.HandleFunc("DELETE /api/custom-images/{id}", s.withAuth(s.handleDeleteCustomImage))

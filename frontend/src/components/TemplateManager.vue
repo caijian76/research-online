@@ -96,6 +96,32 @@
       <div class="tpl-form">
         <div class="tpl-section-title">基础信息</div>
         <div class="tpl-field tpl-single">
+          <div class="tpl-label">镜像来源</div>
+          <el-radio-group v-model="form.image_mode" style="margin-bottom: 8px">
+            <el-radio v-if="!isPersonalMode" value="external">外部镜像地址</el-radio>
+            <el-radio value="custom">自定义镜像</el-radio>
+          </el-radio-group>
+          <el-input v-if="!isPersonalMode && form.image_mode === 'external'" v-model="form.image" placeholder="镜像地址:tag" />
+          <template v-else>
+            <el-select v-model="form.custom_image_id" placeholder="选择已发布的自定义镜像" filterable style="width: 100%" @change="onCustomImageChange">
+              <el-option v-for="img in readyCustomImages" :key="img.id" :label="`${img.name} (${img.tag})`" :value="img.id">
+                <span>{{ img.name }}</span>
+                <span class="small muted" style="float: right">{{ img.tag }}</span>
+              </el-option>
+            </el-select>
+            <div v-if="selectedCustomImage" class="tpl-hint" style="margin-top: 6px">
+              {{ selectedCustomImage.source_template_name || '未知模板' }} / {{ selectedCustomImage.source_env_name || '未知环境' }} ·
+              <span class="mono" :title="selectedCustomImage.image_ref">{{ selectedCustomImage.repository }}:{{ selectedCustomImage.tag }}</span>
+            </div>
+            <div v-if="sourceTemplateHint" class="tpl-hint" :class="sourceTemplateHint.warn ? 'hint-warn' : 'hint-ok'" style="margin-top: 6px">
+              {{ sourceTemplateHint.text }}
+            </div>
+            <div v-if="!readyCustomImages.length" class="tpl-hint hint-warn" style="margin-top: 6px">
+              {{ isPersonalMode ? '暂无自己制作的自定义镜像，请先在「自定义镜像」页面制作。' : '暂无已发布的自定义镜像。' }}
+            </div>
+          </template>
+        </div>
+        <div class="tpl-field tpl-single">
           <div class="tpl-label-row">
             <div class="tpl-label">模板类别</div>
             <div class="tpl-label-actions">
@@ -110,29 +136,6 @@
         <div class="tpl-field tpl-single">
           <div class="tpl-label">模板名称</div>
           <el-input v-model="form.name" maxlength="60" placeholder="例如 Ubuntu 24 科研桌面" />
-        </div>
-        <div class="tpl-field tpl-single">
-          <div class="tpl-label">镜像来源</div>
-          <el-radio-group v-model="form.image_mode" style="margin-bottom: 8px">
-            <el-radio v-if="!isPersonalMode" value="external">外部镜像地址</el-radio>
-            <el-radio value="custom">自定义镜像</el-radio>
-          </el-radio-group>
-          <el-input v-if="!isPersonalMode && form.image_mode === 'external'" v-model="form.image" placeholder="镜像地址:tag" />
-          <template v-else>
-            <el-select v-model="form.custom_image_id" placeholder="选择已发布的自定义镜像" filterable style="width: 100%">
-              <el-option v-for="img in readyCustomImages" :key="img.id" :label="`${img.name} (${img.tag})`" :value="img.id">
-                <span>{{ img.name }}</span>
-                <span class="small muted" style="float: right">{{ img.tag }}</span>
-              </el-option>
-            </el-select>
-            <div v-if="selectedCustomImage" class="tpl-hint" style="margin-top: 6px">
-              {{ selectedCustomImage.source_template_name || '未知模板' }} / {{ selectedCustomImage.source_env_name || '未知环境' }} ·
-              <span class="mono" :title="selectedCustomImage.image_ref">{{ selectedCustomImage.repository }}:{{ selectedCustomImage.tag }}</span>
-            </div>
-            <div v-if="!readyCustomImages.length" class="tpl-hint hint-warn" style="margin-top: 6px">
-              {{ isPersonalMode ? '暂无自己制作的自定义镜像，请先在「自定义镜像」页面制作。' : '暂无已发布的自定义镜像。' }}
-            </div>
-          </template>
         </div>
         <div class="tpl-field tpl-single">
           <div class="tpl-label">描述</div>
@@ -249,6 +252,8 @@ const loading = ref(false)
 const dialog = ref(false)
 const editing = ref(null)
 const saving = ref(false)
+const sourceTemplateHint = ref(null)
+let sourceTemplateRequest = 0
 const form = reactive({
   category_id: null, name: '', description: '', image: '', image_mode: 'external', custom_image_id: null,
   cpu_cores: 2, mem_gib: 4, storage_gib: 10, ssh_port: 22, vnc_port: 6901, coder_port: 6063, jupyter_port: 8888,
@@ -371,6 +376,8 @@ async function load(silent = false) {
 
 function openCreate() {
   editing.value = null
+  sourceTemplateRequest++
+  sourceTemplateHint.value = null
   Object.assign(form, {
     category_id: categories.value[0]?.id ?? null,
     name: '', description: '', image: '', image_mode: isPersonalMode.value ? 'custom' : 'external', custom_image_id: null,
@@ -383,6 +390,8 @@ function openCreate() {
 
 function openEdit(row) {
   editing.value = row
+  sourceTemplateRequest++
+  sourceTemplateHint.value = null
   Object.assign(form, {
     category_id: row.category_id,
     name: row.name,
@@ -404,6 +413,42 @@ function openEdit(row) {
     customServices: (row.services || []).map((s) => ({ name: s.name, port: Number(s.port), description: s.description || '' }))
   })
   dialog.value = true
+}
+
+function applySourceTemplate(tpl) {
+  if (tpl.category_id) form.category_id = tpl.category_id
+  form.description = tpl.description || ''
+  form.cpu_cores = Number(tpl.cpu_milli) / 1000
+  form.mem_gib = Number(tpl.mem_mi) / 1024
+  form.storage_gib = Number(tpl.storage_gi) || 10
+  form.ssh_port = Number(tpl.ssh_port) || 22
+  form.vnc_port = Number(tpl.vnc_port) || 6901
+  form.coder_port = Number(tpl.coder_port) || 6063
+  form.jupyter_port = Number(tpl.jupyter_port) || 8888
+  form.graphical = tpl.graphical !== false
+  form.coder_enabled = tpl.coder_enabled !== false
+  form.jupyter_enabled = tpl.jupyter_enabled !== false
+  form.customServices = (tpl.services || []).map((s) => ({
+    name: s.name,
+    port: Number(s.port),
+    description: s.description || ''
+  }))
+}
+
+async function onCustomImageChange(imageId) {
+  sourceTemplateRequest++
+  const seq = sourceTemplateRequest
+  sourceTemplateHint.value = null
+  if (editing.value || !imageId) return
+  try {
+    const tpl = await api.get(`/custom-images/${imageId}/source-template`, { silent: true })
+    if (seq !== sourceTemplateRequest || editing.value || form.custom_image_id !== imageId) return
+    applySourceTemplate(tpl)
+    sourceTemplateHint.value = { warn: false, text: `已带入来源模板「${tpl.name}」的参数，可继续调整` }
+  } catch (err) {
+    if (seq !== sourceTemplateRequest || editing.value || form.custom_image_id !== imageId) return
+    sourceTemplateHint.value = { warn: true, text: err?.message || '原模板已删除或不可用，无法自动带入参数' }
+  }
 }
 
 async function save() {
@@ -577,4 +622,5 @@ onBeforeUnmount(() => { offEvents(); offImages() })
 .break { word-break: break-all; }
 .tpl-hint { font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.5; }
 .hint-warn { color: var(--el-color-warning); }
+.hint-ok { color: var(--el-color-success); }
 </style>

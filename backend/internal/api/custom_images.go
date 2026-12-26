@@ -59,6 +59,41 @@ func (s *Server) handleGetCustomImage(w http.ResponseWriter, r *http.Request, u 
 	writeJSON(w, http.StatusOK, img)
 }
 
+func (s *Server) handleGetCustomImageSourceTemplate(w http.ResponseWriter, r *http.Request, u *models.User) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	img, err := s.db.GetCustomImage(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "镜像不存在")
+		return
+	}
+	if !s.canAccessCustomImage(u, img) {
+		writeError(w, http.StatusForbidden, "无权访问该镜像")
+		return
+	}
+	if img.SourceTemplateID <= 0 {
+		writeError(w, http.StatusNotFound, "原模板已删除或不可用")
+		return
+	}
+	tpl, err := s.db.GetTemplate(r.Context(), img.SourceTemplateID)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "原模板已删除或不可用")
+		} else {
+			writeError(w, http.StatusInternalServerError, err.Error())
+		}
+		return
+	}
+	if tpl.Scope == "personal" && tpl.CreatedBy != u.ID && !u.IsPlatformAdmin {
+		writeError(w, http.StatusNotFound, "原模板已删除或不可用")
+		return
+	}
+	writeJSON(w, http.StatusOK, tpl)
+}
+
 func (s *Server) handleListImageSourceSnapshots(w http.ResponseWriter, r *http.Request, u *models.User) {
 	list, err := s.db.ListSourceSnapshots(r.Context(), false, u.ID)
 	if err != nil {
