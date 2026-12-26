@@ -122,6 +122,8 @@ type Environment struct {
 	CoderPasswordEnc   string        `json:"-"`
 	JupyterPasswordEnc string        `json:"-"`
 	DesiredState       string        `json:"desired_state"`
+	Operation          string        `json:"-"`
+	OperationStartedAt *time.Time    `json:"-"`
 	Status             string        `json:"status"`
 	StatusMessage      string        `json:"status_message"`
 	CreatedAt          time.Time     `json:"created_at"`

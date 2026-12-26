@@ -17,7 +17,20 @@ import (
 	"research-platform/backend/internal/models"
 )
 
+func envStopInProgress(e *models.Environment) bool {
+	if e.Operation != "stopping" || e.DesiredState != "running" || e.OperationStartedAt == nil {
+		return false
+	}
+	return time.Since(*e.OperationStartedAt) < db.EnvOperationTTL
+}
+
 func (s *Server) syncEnv(r *http.Request, e *models.Environment) {
+	if envStopInProgress(e) {
+		e.Status = "stopping"
+		e.StatusMessage = "环境停止中..."
+		e.Ports = s.buildPortMappings(r.Context(), e, s.kube.PublicHost(r.Context()))
+		return
+	}
 	status, msg := s.kube.SyncEnvironment(r.Context(), e)
 	// 超限驱逐视同被动停止，同步 desired_state 以释放 CPU/内存配额。
 	if status == "evicted" && e.DesiredState == "running" {
@@ -1084,7 +1097,14 @@ func (s *Server) handleStopEnvironment(w http.ResponseWriter, r *http.Request, u
 	if !ok {
 		return
 	}
-	defer s.releaseEnvOperation(env.ID, token)
+	stopSucceeded := false
+	defer func() {
+		s.releaseEnvOperation(env.ID, token)
+		if !stopSucceeded {
+			s.hub.Broadcast("environments")
+		}
+	}()
+	s.hub.Broadcast("environments")
 	if err := s.kube.StopEnvironment(r.Context(), env); err != nil {
 		writeError(w, http.StatusInternalServerError, "停止环境失败: "+err.Error())
 		return
@@ -1102,6 +1122,7 @@ func (s *Server) handleStopEnvironment(w http.ResponseWriter, r *http.Request, u
 		writeError(w, http.StatusInternalServerError, "更新环境停止状态失败: "+err.Error())
 		return
 	}
+	stopSucceeded = true
 	env.DesiredState = "stopped"
 	env.Status = "stopped"
 	env.StatusMessage = stopMsg

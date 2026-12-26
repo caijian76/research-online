@@ -210,7 +210,7 @@ func validateSharedStorageForEnvTx(ctx context.Context, tx pgx.Tx, storageID, us
 	return nil
 }
 
-const envOperationTTL = 10 * time.Minute
+const EnvOperationTTL = 10 * time.Minute
 
 // AcquireEnvironmentOperation 在团队锁事务内获取环境级操作租约，覆盖 DB 预留与后续 K8s 操作。
 func (d *DB) AcquireEnvironmentOperation(ctx context.Context, envID int64, op string) (string, error) {
@@ -228,7 +228,7 @@ func (d *DB) AcquireEnvironmentOperation(ctx context.Context, envID int64, op st
 		}
 		return "", err
 	}
-	if currentOp != "" && startedAt != nil && time.Since(*startedAt) < envOperationTTL {
+	if currentOp != "" && startedAt != nil && time.Since(*startedAt) < EnvOperationTTL {
 		return "", conflictErr("环境正在执行其他操作，请稍后重试")
 	}
 	buf := make([]byte, 16)

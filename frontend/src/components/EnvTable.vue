@@ -55,7 +55,8 @@
       </el-table-column>
       <el-table-column label="操作" width="240" fixed="right">
         <template #default="{ row }">
-          <el-button v-if="row.desired_state === 'running' && !isStoppedStatus(row.status)" link type="danger" @click="confirmStop(row)">停止</el-button>
+          <el-button v-if="row.status === 'stopping'" link type="warning" disabled>停止中</el-button>
+          <el-button v-else-if="row.desired_state === 'running' && !isStoppedStatus(row.status)" link type="danger" @click="confirmStop(row)">停止</el-button>
           <el-button v-else link type="success" @click="act(row, 'start', '正在启动')">启动</el-button>
           <el-button link type="primary" :disabled="row.status !== 'running'" @click="openConnect(row)">连接</el-button>
           <el-dropdown class="more-dropdown" trigger="click" @command="(cmd) => onMore(row, cmd)">
@@ -512,8 +513,9 @@ async function act(row, action, success) {
   try {
     await api.post(`/environments/${row.id}/${action}`)
     ElMessage.success(success)
+  } catch {} finally {
     emit('reload')
-  } catch {}
+  }
 }
 
 async function confirmStop(row) {
@@ -528,6 +530,8 @@ async function confirmStop(row) {
   } catch {
     return
   }
+  row.status = 'stopping'
+  row.status_message = '环境停止中...'
   await act(row, 'stop', row.rootpv ? '已停止，数据保留' : '已停止')
 }
 

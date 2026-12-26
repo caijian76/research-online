@@ -838,7 +838,7 @@ func (d *DB) DeleteTemplate(ctx context.Context, id int64) error {
 const envCols = `id,name,user_id,template_id,namespace,pod_name,pvc_name,ssh_service,vnc_service,coder_service,jupyter_service,image,image_display,image_pinned,custom_image_id,
 	cpu_milli,mem_mi,storage_gi,rootpv,graphical,coder_enabled,jupyter_enabled,shm_enabled,shm_mi,ssh_port,vnc_port,coder_port,jupyter_port,node_port_ssh,node_port_vnc,node_port_coder,node_port_jupyter,ssh_user,
 	ssh_password_enc,vnc_password_enc,coder_password_enc,jupyter_password_enc,desired_state,status,status_message,created_at,updated_at,template_graphical,template_coder_enabled,template_jupyter_enabled,
-	shared_storage_id,shared_pvc_name,shared_mount_path,shared_read_only`
+	shared_storage_id,shared_pvc_name,shared_mount_path,shared_read_only,operation,operation_started_at`
 
 func scanEnv(row pgx.Row) (*models.Environment, error) {
 	var e models.Environment
@@ -846,7 +846,8 @@ func scanEnv(row pgx.Row) (*models.Environment, error) {
 		&e.CPUMilli, &e.MemMi, &e.StorageGi, &e.RootPV, &e.Graphical, &e.CoderEnabled, &e.JupyterEnabled, &e.ShmEnabled, &e.ShmMi, &e.SSHPort, &e.VNCPort, &e.CoderPort, &e.JupyterPort, &e.NodePortSSH, &e.NodePortVNC, &e.NodePortCoder, &e.NodePortJupyter, &e.SSHUser,
 		&e.SSHPasswordEnc, &e.VNCPasswordEnc, &e.CoderPasswordEnc, &e.JupyterPasswordEnc, &e.DesiredState, &e.Status, &e.StatusMessage, &e.CreatedAt, &e.UpdatedAt,
 		&e.TemplateGraphical, &e.TemplateCoder, &e.TemplateJupyter,
-		&e.SharedStorageID, &e.SharedPVCName, &e.SharedMountPath, &e.SharedReadOnly)
+		&e.SharedStorageID, &e.SharedPVCName, &e.SharedMountPath, &e.SharedReadOnly,
+		&e.Operation, &e.OperationStartedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}

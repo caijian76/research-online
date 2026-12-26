@@ -13,6 +13,7 @@ export function pct(used, limit) {
 export const statusMap = {
   running: { type: 'success', label: '运行中' },
   starting: { type: 'warning', label: '启动中' },
+  stopping: { type: 'warning', label: '停止中' },
   pending: { type: 'info', label: '等待中' },
   stopped: { type: 'info', label: '已停止' },
   evicted: { type: 'danger', label: '超限停止' },
