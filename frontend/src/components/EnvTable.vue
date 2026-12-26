@@ -1,6 +1,6 @@
 <template>
   <div>
-    <el-table :data="envs" v-loading="loading">
+    <el-table :data="pagedEnvs" v-loading="loading">
       <el-table-column label="主机名/模板名" min-width="190">
         <template #default="{ row }">
           <div style="font-weight: 600">{{ row.name }}</div>
@@ -74,6 +74,7 @@
         </template>
       </el-table-column>
     </el-table>
+    <ListPager v-model:page="envPage" v-model:size="envPageSize" :total="envTotal" />
     <el-empty v-if="!loading && !envs.length" :description="emptyText" />
 
     <el-dialog v-model="editDialog" title="编辑科研环境" width="680px" destroy-on-close>
@@ -220,21 +221,24 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, toRef, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '@/api'
 import { useAuth } from '@/stores/auth'
 import { cpuCores, memGiB, gi, statusOf, isStoppedStatus, fmtTime, validateSharedMountPath, sharedStorageLabel, defaultSharedMountPath } from '@/utils'
+import { usePagination } from '@/pagination'
 import EnvConnectDialog from './EnvConnectDialog.vue'
 import EnvPortsDialog from './EnvPortsDialog.vue'
+import ListPager from './ListPager.vue'
 import SnapshotDialog from './SnapshotDialog.vue'
 
-defineProps({
+const props = defineProps({
   envs: { type: Array, default: () => [] },
   loading: Boolean,
   emptyText: { type: String, default: '还没有科研环境' }
 })
 const emit = defineEmits(['reload'])
+const { page: envPage, pageSize: envPageSize, total: envTotal, paged: pagedEnvs } = usePagination(toRef(props, 'envs'))
 
 const auth = useAuth()
 const editDialog = ref(false)

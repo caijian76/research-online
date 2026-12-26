@@ -26,7 +26,7 @@
       </div>
 
       <div class="panel">
-        <el-table :data="storages" v-loading="loading">
+        <el-table :data="pagedStorages" v-loading="loading">
           <el-table-column label="名称" min-width="160">
             <template #default="{ row }">
               <div style="font-weight: 600">{{ row.name }}</div>
@@ -54,12 +54,13 @@
             </template>
           </el-table-column>
         </el-table>
+        <ListPager v-model:page="storagesPage" v-model:size="storagesPageSize" :total="storagesTotal" />
         <el-empty v-if="!loading && !storages.length" description="还没有共享存储" />
       </div>
 
       <div v-if="!auth.isAdmin" class="panel" style="margin-top: 16px">
         <h3 class="panel-title">公共共享存储 <span class="panel-sub">由系统管理员维护，可只读挂载</span></h3>
-        <el-table :data="publicStorages" v-loading="loading">
+        <el-table :data="pagedPublicStorages" v-loading="loading">
           <el-table-column label="名称" min-width="160">
             <template #default="{ row }">
               <div style="font-weight: 600">{{ row.name }}</div>
@@ -81,6 +82,7 @@
             </template>
           </el-table-column>
         </el-table>
+        <ListPager v-model:page="publicStoragesPage" v-model:size="publicStoragesPageSize" :total="publicStoragesTotal" />
         <el-empty v-if="!loading && !publicStorages.length" description="暂无公共共享存储" />
       </div>
     </template>
@@ -141,10 +143,14 @@ import api from '@/api'
 import { onEvent } from '@/ws'
 import { useAuth } from '@/stores/auth'
 import { pct, gi, fmtTime } from '@/utils'
+import { usePagination } from '@/pagination'
+import ListPager from '@/components/ListPager.vue'
 
 const auth = useAuth()
 const storages = ref([])
 const publicStorages = ref([])
+const { page: storagesPage, pageSize: storagesPageSize, total: storagesTotal, paged: pagedStorages } = usePagination(storages)
+const { page: publicStoragesPage, pageSize: publicStoragesPageSize, total: publicStoragesTotal, paged: pagedPublicStorages } = usePagination(publicStorages)
 const loading = ref(false)
 const createDialog = ref(false)
 const creating = ref(false)

@@ -21,7 +21,7 @@
           <el-radio-button v-for="c in categories" :key="c.id" :value="c.id">{{ c.name }}</el-radio-button>
         </el-radio-group>
       </div>
-      <el-table :data="filteredTemplates" v-loading="loading">
+      <el-table :data="pagedTemplates" v-loading="loading">
         <el-table-column label="状态" width="90">
           <template #default="{ row }">
             <el-tag size="small" :type="row.enabled ? 'success' : 'info'">{{ row.enabled ? '启用' : '停用' }}</el-tag>
@@ -89,6 +89,7 @@
           </template>
         </el-table-column>
       </el-table>
+      <ListPager v-model:page="tplPage" v-model:size="tplPageSize" :total="tplTotal" />
       <el-empty v-if="!loading && !filteredTemplates.length" :description="isPersonalMode ? '暂无个人模板' : '暂无模板'" />
     </div>
 
@@ -231,12 +232,14 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '@/api'
 import { onEvent } from '@/ws'
 import { useAuth } from '@/stores/auth'
 import { cpuCores, memGiB, gi } from '@/utils'
+import { usePagination } from '@/pagination'
+import ListPager from './ListPager.vue'
 
 const auth = useAuth()
 const props = defineProps({
@@ -265,6 +268,8 @@ const selectedCustomImage = computed(() => customImages.value.find((img) => img.
 const filteredTemplates = computed(() => (
   categoryFilter.value ? templates.value.filter((t) => t.category_id === categoryFilter.value) : templates.value
 ))
+const { page: tplPage, pageSize: tplPageSize, total: tplTotal, paged: pagedTemplates, resetPage: resetTplPage } = usePagination(filteredTemplates)
+watch(categoryFilter, () => resetTplPage())
 const fixedServices = [
   { key: 'graphical', portKey: 'vnc_port', label: 'noVNC' },
   { key: 'coder_enabled', portKey: 'coder_port', label: 'Coder Server' },

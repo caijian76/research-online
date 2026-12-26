@@ -25,7 +25,7 @@
     </div>
 
     <div class="panel">
-      <el-table :data="storages" v-loading="loading">
+      <el-table :data="pagedStorages" v-loading="loading">
         <el-table-column label="名称" min-width="180">
           <template #default="{ row }">
             <div style="font-weight: 600">{{ row.name }}</div>
@@ -53,6 +53,7 @@
           </template>
         </el-table-column>
       </el-table>
+      <ListPager v-model:page="storagesPage" v-model:size="storagesPageSize" :total="storagesTotal" />
       <el-empty v-if="!loading && !storages.length" description="还没有公共共享存储" />
     </div>
 
@@ -111,8 +112,11 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '@/api'
 import { onEvent } from '@/ws'
 import { pct, gi, fmtTime } from '@/utils'
+import { usePagination } from '@/pagination'
+import ListPager from '@/components/ListPager.vue'
 
 const storages = ref([])
+const { page: storagesPage, pageSize: storagesPageSize, total: storagesTotal, paged: pagedStorages } = usePagination(storages)
 const overview = ref({})
 const loading = ref(false)
 const createDialog = ref(false)

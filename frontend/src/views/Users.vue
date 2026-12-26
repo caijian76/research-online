@@ -9,7 +9,7 @@
     </div>
 
     <div class="panel">
-      <el-table :data="users" v-loading="loading">
+      <el-table :data="pagedUsers" v-loading="loading">
         <el-table-column label="用户" min-width="180">
           <template #default="{ row }">
             <div style="font-weight: 600">{{ row.display_name || row.username }}</div>
@@ -60,6 +60,7 @@
           </template>
         </el-table-column>
       </el-table>
+      <ListPager v-model:page="usersPage" v-model:size="usersPageSize" :total="usersTotal" />
     </div>
 
     <el-dialog v-model="dialog" :title="editing ? '编辑用户' : '新建用户'" width="560px" destroy-on-close>
@@ -90,14 +91,17 @@
         <el-form-item label="CPU 配额" required>
           <el-input-number v-model="form.cpu_cores" :min="0" :step="0.5" :precision="2" />
           <span class="unit">核</span>
+          <span v-if="maxQuota" class="small muted quota-max">最大可分配 {{ cpuCores(maxQuota.cpu_milli) }} 核</span>
         </el-form-item>
         <el-form-item label="内存配额" required>
           <el-input-number v-model="form.mem_gib" :min="0" :step="1" :precision="1" />
           <span class="unit">GiB</span>
+          <span v-if="maxQuota" class="small muted quota-max">最大可分配 {{ memGiB(maxQuota.mem_mi) }} GiB</span>
         </el-form-item>
         <el-form-item label="存储配额" required>
           <el-input-number v-model="form.storage_gib" :min="0" :step="1" :precision="0" />
           <span class="unit">GiB</span>
+          <span v-if="maxQuota" class="small muted quota-max">最大可分配 {{ gi(maxQuota.storage_gi) }} GiB</span>
         </el-form-item>
         <el-form-item v-if="editing" label="禁用账号">
           <el-switch v-model="form.disabled" />
@@ -112,15 +116,19 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '@/api'
 import { onEvent } from '@/ws'
 import { useAuth } from '@/stores/auth'
 import { cpuCores, memGiB, gi, pct, fmtTime } from '@/utils'
+import { usePagination } from '@/pagination'
+import ListPager from '@/components/ListPager.vue'
 
 const auth = useAuth()
 const users = ref([])
+const { page: usersPage, pageSize: usersPageSize, total: usersTotal, paged: pagedUsers } = usePagination(users)
+const overview = ref({})
 const loading = ref(false)
 const dialog = ref(false)
 const editing = ref(null)
@@ -130,10 +138,27 @@ const form = reactive({
   cpu_cores: 2, mem_gib: 4, storage_gib: 10, disabled: false
 })
 
+const maxQuota = computed(() => {
+  const limits = overview.value.platform_limits
+  const allocated = overview.value.allocated
+  if (!limits || !allocated) return null
+  const own = editing.value || {}
+  return {
+    cpu_milli: Math.max(0, Number(limits.cpu_milli || 0) - (Number(allocated.cpu_milli || 0) - Number(own.cpu_milli || 0))),
+    mem_mi: Math.max(0, Number(limits.mem_mi || 0) - (Number(allocated.mem_mi || 0) - Number(own.mem_mi || 0))),
+    storage_gi: Math.max(0, Number(limits.storage_gi || 0) - (Number(allocated.storage_gi || 0) - Number(own.storage_gi || 0)))
+  }
+})
+
 async function load(silent = false) {
   if (!silent) loading.value = true
   try {
-    users.value = await api.get('/admin/users')
+    const [userList, ov] = await Promise.all([
+      api.get('/admin/users'),
+      api.get('/admin/overview').catch(() => null)
+    ])
+    users.value = userList
+    if (ov) overview.value = ov
   } finally {
     if (!silent) loading.value = false
   }
@@ -238,4 +263,5 @@ onBeforeUnmount(() => offEvents())
 
 <style scoped>
 .unit { margin-left: 8px; color: #6b7280; font-size: 13px; }
+.quota-max { margin-left: 12px; }
 </style>

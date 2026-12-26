@@ -18,7 +18,7 @@
     </div>
 
     <div class="panel">
-      <el-table :data="images" v-loading="loading">
+      <el-table :data="pagedImages" v-loading="loading">
         <el-table-column label="状态" width="100">
           <template #default="{ row }">
             <el-tag size="small" :type="statusInfo(row.status).type">{{ statusInfo(row.status).label }}</el-tag>
@@ -70,6 +70,7 @@
           </template>
         </el-table-column>
       </el-table>
+      <ListPager v-model:page="imagesPage" v-model:size="imagesPageSize" :total="imagesTotal" />
       <el-empty v-if="!loading && !images.length" description="暂无自定义镜像" />
     </div>
 
@@ -163,10 +164,13 @@ import api from '@/api'
 import { onEvent } from '@/ws'
 import { useAuth } from '@/stores/auth'
 import { gi, fmtTime } from '@/utils'
+import { usePagination } from '@/pagination'
+import ListPager from '@/components/ListPager.vue'
 
 const auth = useAuth()
 const canCreate = computed(() => auth.isAdmin || images.value.length < 2)
 const images = ref([])
+const { page: imagesPage, pageSize: imagesPageSize, total: imagesTotal, paged: pagedImages } = usePagination(images)
 const excludedDirs = ['/tmp', '/run', '/dev', '/proc', '/sys', '/var/tmp', '/var/log', '/var/cache', '/root/.ssh', '/root/.cache', '/lost+found']
 const excludedFiles = ['/root/.bash_history', '/root/.zsh_history', '/etc/hostname', '/etc/hosts', '/etc/resolv.conf', '/etc/ssh/ssh_host_*']
 const templates = ref([])

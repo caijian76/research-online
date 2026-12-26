@@ -16,14 +16,14 @@
           <div class="label">CPU 已分配 / 平台上限</div>
           <div class="value">{{ cpuCores(overview.allocated?.cpu_milli) }} <span class="small muted">/ {{ cpuCores(overview.platform_limits?.cpu_milli) }} 核</span></div>
           <el-progress :percentage="pct(overview.allocated?.cpu_milli, overview.platform_limits?.cpu_milli)" :stroke-width="6" style="margin-top: 10px" />
-          <div class="hint">集群可分配 {{ cpuCores(overview.cluster_cpu_milli) }} 核</div>
+          <div class="hint">可分配余额 {{ cpuCores(remainingCpuMilli) }} 核</div>
         </div>
         <div class="stat-card">
           <div class="stat-icon" style="color: #7c3aed; background: #f5f3ff"><Coin /></div>
           <div class="label">内存 已分配 / 平台上限</div>
           <div class="value">{{ memGiB(overview.allocated?.mem_mi) }} <span class="small muted">/ {{ memGiB(overview.platform_limits?.mem_mi) }} GiB</span></div>
           <el-progress :percentage="pct(overview.allocated?.mem_mi, overview.platform_limits?.mem_mi)" :stroke-width="6" color="#7c3aed" style="margin-top: 10px" />
-          <div class="hint">集群可分配 {{ memGiB(overview.cluster_mem_mi) }} GiB</div>
+          <div class="hint">可分配余额 {{ memGiB(remainingMemMi) }} GiB</div>
         </div>
         <div class="stat-card">
           <div class="stat-icon" style="color: #059669; background: #ecfdf5"><FolderOpened /></div>
@@ -162,6 +162,8 @@ const loading = ref(false)
 const overview = ref({})
 const envs = ref([])
 const runningCount = computed(() => envs.value.filter((e) => e.status === 'running').length)
+const remainingCpuMilli = computed(() => Math.max(0, Number(overview.value.platform_limits?.cpu_milli || 0) - Number(overview.value.allocated?.cpu_milli || 0)))
+const remainingMemMi = computed(() => Math.max(0, Number(overview.value.platform_limits?.mem_mi || 0) - Number(overview.value.allocated?.mem_mi || 0)))
 
 async function load(silent = false) {
   if (!silent) loading.value = true
