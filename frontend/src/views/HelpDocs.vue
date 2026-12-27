@@ -144,6 +144,8 @@ const groups = computed(() => {
   return ordered
 })
 
+const firstSlug = computed(() => groups.value[0]?.docs[0]?.slug || docs.value[0]?.slug || '')
+
 const currentIndex = computed(() => docs.value.findIndex((d) => d.slug === currentSlug.value))
 const currentDoc = computed(() => currentIndex.value >= 0 ? docs.value[currentIndex.value] : null)
 const prevDoc = computed(() => currentIndex.value > 0 ? docs.value[currentIndex.value - 1] : null)
@@ -207,7 +209,7 @@ async function load(silent = false) {
     groupOrder.value = (data.groups || []).map((g) => g.name)
     error.value = ''
     if (!docs.value.some((d) => d.slug === currentSlug.value)) {
-      currentSlug.value = parseHash() || (docs.value[0] ? docs.value[0].slug : '')
+      currentSlug.value = parseHash() || firstSlug.value
     }
   } catch (err) {
     if (!silent) error.value = err.message || '加载帮助文档失败'
@@ -222,7 +224,7 @@ function applyHash() {
   const slug = parseHash()
   const target = (slug && docs.value.some((d) => d.slug === slug))
     ? slug
-    : (!currentSlug.value && docs.value.length ? docs.value[0].slug : currentSlug.value)
+    : (!currentSlug.value ? firstSlug.value : currentSlug.value)
   const changed = !!target && target !== currentSlug.value
   currentSlug.value = target
   renderBody()

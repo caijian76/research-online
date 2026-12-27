@@ -51,6 +51,10 @@
 - **审计**
   - 登录、用户/模板/个人模板/镜像/共享存储管理、环境操作、快照管理等写入 `audit_logs`。
   - 平台管理员可在「平台管理 → 审计日志」中按操作者、操作类型、关键字和时间范围查询，导出 CSV，并可一键删除 7 天以前的日志（先预览条数并二次确认）。
+- **动态帮助文档**
+  - 平台管理员在「帮助文档管理」中通过 Markdown 编辑文档内容，数据存入 PostgreSQL，保存后对所有登录用户即时生效（WebSocket `help` scope 广播），支持草稿/发布、侧栏分组排序与图片上传。
+  - 研发人员点击侧栏「帮助文档」在新标签页打开仿 AutoDL 风格的阅读页（分组目录、搜索、页内 TOC、上下页导航），仅登录用户可访问。
+  - 图片上传支持选择/粘贴/拖拽，二进制存于数据库 `bytea` 字段并按 sha256 去重；「图片管理」弹窗可查看引用状态、单条删除或批量清理未使用图片，仍被引用的图片禁止删除。
 
 ---
 
@@ -97,7 +101,7 @@ research-platform/
 ├── backend/                     # Go 后端
 │   ├── cmd/server/main.go       # 入口：配置、迁移、种子数据、HTTP 服务
 │   ├── internal/
-│   │   ├── api/                 # 路由、认证中间件、环境/模板/用户/WebSSH
+│   │   ├── api/                 # 路由、认证中间件、环境/模板/用户/WebSSH、帮助文档与图片
 │   │   ├── auth/                # JWT、bcrypt、AES-GCM 加解密
 │   │   ├── config/              # 环境变量配置
 │   │   ├── db/                  # PostgreSQL 访问与表结构
@@ -106,10 +110,11 @@ research-platform/
 │   └── web/                     # 前端构建产物（Vite 输出，后端静态托管）
 ├── frontend/                    # Vue 3 前端
 │   └── src/
-│       ├── views/               # 工作台、科研环境、用户、模板、个人模板、自定义镜像、共享存储、WebSSH、审计日志等
+│       ├── views/               # 工作台、科研环境、用户、模板、个人模板、自定义镜像、共享存储、WebSSH、审计日志、帮助文档（HelpDocs/HelpAdmin）等
 │       ├── components/          # 布局、连接对话框
 │       ├── router/              # 路由与登录守卫
-│       └── stores/              # Pinia 认证状态
+│       ├── stores/              # Pinia 认证状态
+│       └── helpMarkdown.js      # 帮助文档 Markdown 渲染与 DOMPurify 消毒
 ├── images/
 │   ├── backend/Containerfile    # 本地后端镜像
 │   ├── backend/Containerfile.multiarch # CI 多架构后端镜像
@@ -386,6 +391,14 @@ kubectl -n research-system rollout restart deployment/research-platform
 | 启动 | 确保 Pod/Service 存在，复用已有 PVC，并完成待处理的文件系统扩容 |
 | 删除 | 等待 Pod 退出后删除 Service/PVC 与数据库记录（RootPV 数据不可恢复） |
 
+### 帮助文档
+
+- **入口**：侧栏「帮助文档」以新浏览器标签页打开 `/help`（仅登录用户可见）；平台管理员可通过「帮助文档管理」进入 `/help/admin` 编辑内容。
+- **编辑与发布**：后台支持新建、编辑、删除文档，填写标题、slug、分组名、排序值和 Markdown 内容，可切换「已发布」或「草稿」（草稿仅管理员可见）；编辑器支持实时预览以及选择/粘贴/拖拽上传图片（≤5MB，PNG/JPEG/WebP/GIF）。
+- **分组排序**：后台「分组排序」弹窗可对侧栏分组上移/下移，保存后阅读页与管理后台列表同步更新。
+- **图片管理**：后台「图片管理」弹窗列出已上传图片、大小、上传人、引用状态，支持单条删除与「清理全部未使用图片」；仍被文档引用的图片禁止删除（服务端 409 兜底）。
+- **内容同步**：首次启动自动写入初始文档与默认分组顺序；文档、分组与图片变更写入审计日志，并通过 `/api/events` 广播 `help` scope，在线用户自动刷新。
+
 ---
 
 ## 容器与镜像要求
@@ -476,13 +489,16 @@ RootPV 环境会：
 | `snapshots` | 环境快照记录：名称、K8s VolumeSnapshot 名称、状态、大小与错误信息 |
 | `settings` | 平台集群总资源上限（单行） |
 | `audit_logs` | 操作审计日志（用户、动作、目标、详情、时间） |
+| `help_docs` | 帮助文档：slug、标题、分组名、组内排序、Markdown 原文、发布状态、最后编辑人 |
+| `help_doc_groups` | 帮助文档侧栏分组顺序（名称、排序值），启动时自动同步现有分组 |
+| `help_assets` | 帮助文档图片：32 位随机文件名、sha256 去重、类型、大小、`bytea` 二进制、上传人 |
 
 说明：
 
 - 环境的 root/VNC 密码使用 AES-GCM 加密存储，需要 `SECRET_KEY` 才能解密。
 - 原 `units` / `memberships` 表与 `environments/templates/shared_storages/custom_images` 中的团队字段会在启动迁移时清理；旧团队模板转为创建者个人模板，旧团队共享存储转为公共共享存储，旧成员配额合并迁移到 `users` 个人配额。
 - Kubernetes 中的 Pod/Service 状态由集群维护，数据库中的状态与 NodePort 为同步结果。
-- 容器内科研数据保存在 PVC 中，不写入 PostgreSQL。
+- 容器内科研数据保存在 PVC 中，不写入 PostgreSQL；帮助文档的图片二进制存于 `help_assets.data`，随数据库一起备份与迁移。
 
 备份数据库：
 
@@ -508,9 +524,12 @@ kubectl -n research-system exec deploy/postgres -- \
 | 端口映射 | `GET/POST /environments/{id}/ports`、`DELETE /environments/{id}/ports/{pid}` |
 | 自定义镜像 | `GET/POST /custom-images`、`GET/DELETE /custom-images/{id}`、`POST /custom-images/{id}/retire|republish`、`GET /custom-images/source-snapshots` |
 | 共享存储 | 个人：`GET/POST /shared-storages`、`PATCH/DELETE /shared-storages/{id}`；公共：`GET /public-storages`、`POST/PATCH/DELETE /public-storages`（管理员写操作）；`GET /environments/{id}/shared-storages` |
+| 帮助文档 | 登录用户：`GET /help/docs`、`GET /help/docs/{slug}`、`GET /help/assets/{filename}`；管理员：`GET/POST /admin/help/docs`、`PATCH/DELETE /admin/help/docs/{id}`、`PUT /admin/help/groups/order`、`GET/POST /admin/help/images`、`DELETE /admin/help/images/{id}` |
 | 健康检查 | `GET /api/healthz` |
 
 > `DELETE /api/admin/audit-logs` 默认清理 7 天以前的日志，可用 `days` 指定 1–3650 天；带 `dry_run=1` 时只返回待删除条数，不执行删除。
+>
+> 帮助文档图片 GET 接口公开，依靠不可枚举的 32 位随机文件名作访问凭证（`<img>` 无法携带 Bearer 头）；上传与删除仅限平台管理员。详见 `docs/api.md`。
 
 ---
 
@@ -601,6 +620,8 @@ kubectl -n research-system scale deploy/research-platform --replicas=1
 - WebSSH 校验 JWT 与环境访问权限，并限制 WebSocket 同源连接。
 - 当前通过 NodePort 直接暴露服务，未内置 TLS。生产环境建议增加 Ingress/LoadBalancer 与 HTTPS。
 - 审计日志记录了关键管理操作；平台管理员可通过「审计日志」页面或 `GET /api/admin/audit-logs` 查询，并导出 CSV。
+- 帮助文档 Markdown 经 DOMPurify 消毒，并限制图片/链接 `src` 为站内图片路径、站内相对路径或 `https`；仅平台管理员可编辑文档、调整分组与上传/删除图片。
+- 帮助文档图片按魔数校验真实类型（PNG/JPEG/WebP/GIF）、限制 ≤5MB，使用 32 位随机文件名并按 sha256 去重；仍被文档引用的图片禁止删除。
 
 ---
 

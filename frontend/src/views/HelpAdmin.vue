@@ -67,6 +67,7 @@
                 <el-radio-button value="split">分屏预览</el-radio-button>
                 <el-radio-button value="preview">仅预览</el-radio-button>
               </el-radio-group>
+              <el-tag v-if="isDirty" size="small" type="warning" effect="plain">未保存</el-tag>
               <span class="ha-size">内容 {{ contentBytes }} / 512 KB</span>
             </div>
             <div class="ha-editor-actions">
@@ -162,7 +163,13 @@ const form = ref(null)
 const filter = ref('')
 const mode = ref('split')
 const saving = ref(false)
-const dirty = ref(false)
+const baseline = ref(null)
+const dirtyFields = ['slug', 'title', 'group_name', 'sort', 'content', 'published']
+const isDirty = computed(() => {
+  if (!form.value) return false
+  if (!baseline.value) return true
+  return dirtyFields.some((k) => form.value[k] !== baseline.value[k])
+})
 const groupOrder = ref([])
 const groupDialog = ref(false)
 const groupNames = ref([])
@@ -288,22 +295,24 @@ function toForm(doc) {
   }
 }
 
+function applyForm(doc) {
+  selected.value = doc
+  form.value = toForm(doc)
+  baseline.value = toForm(doc)
+}
+
 async function load(silent = false) {
   try {
     const data = await api.get('/admin/help/docs', { silent })
     docs.value = data.docs || []
     groupOrder.value = (data.groups || []).map((g) => g.name)
-    if (!selected.value && docs.value.length && !dirty.value) {
+    if (!selected.value && docs.value.length && !isDirty.value) {
       const first = filteredGroups.value[0]?.docs[0] || docs.value[0]
-      selected.value = first
-      form.value = toForm(first)
+      applyForm(first)
     }
     if (selected.value) {
       const fresh = docs.value.find((d) => d.id === selected.value.id)
-      if (fresh && !dirty.value) {
-        selected.value = fresh
-        form.value = toForm(fresh)
-      }
+      if (fresh && !isDirty.value) applyForm(fresh)
     }
   } catch (err) {
     if (!silent) ElMessage.error(err.message || '加载帮助文档失败')
@@ -344,11 +353,10 @@ async function saveGroupOrder() {
 
 function insertAtCursor(text) {
   const el = document.querySelector('.ha-textarea')
-  if (!el) { form.value.content += '\n' + text; dirty.value = true; return }
+  if (!el) { form.value.content += '\n' + text; return }
   const start = el.selectionStart ?? form.value.content.length
   const end = el.selectionEnd ?? start
   form.value.content = form.value.content.slice(0, start) + text + form.value.content.slice(end)
-  dirty.value = true
   nextTick(() => { el.focus(); el.setSelectionRange(start + text.length, start + text.length) })
 }
 
@@ -397,15 +405,29 @@ function onDrop(e) {
   }
 }
 
-function selectDoc(doc) {
-  if (dirty.value && !window.confirm('当前有未保存的修改，确定切换吗？')) return
-  selected.value = doc
-  form.value = toForm(doc)
-  dirty.value = false
+async function confirmLeave() {
+  if (!form.value || !isDirty.value) return true
+  try {
+    await ElMessageBox.confirm('当前文档有未保存的修改，是否保存后再切换？', '未保存的修改', {
+      distinguishCancelAndClose: true,
+      confirmButtonText: '保存并切换',
+      cancelButtonText: '放弃修改',
+      type: 'warning'
+    })
+    return await saveDoc()
+  } catch (action) {
+    if (action === 'cancel') return true
+    return false
+  }
 }
 
-function startNew() {
-  if (dirty.value && !window.confirm('当前有未保存的修改，确定新建吗？')) return
+async function selectDoc(doc) {
+  if (!(await confirmLeave())) return
+  applyForm(doc)
+}
+
+async function startNew() {
+  if (!(await confirmLeave())) return
   selected.value = null
   form.value = {
     id: null,
@@ -417,14 +439,14 @@ function startNew() {
     published: true,
     updated_by_name: ''
   }
-  dirty.value = true
+  baseline.value = null
 }
 
 async function saveDoc() {
-  if (!form.value) return
+  if (!form.value) return false
   if (contentBytes.value > 512 * 1024) {
     ElMessage.error('文档内容不能超过 512KB')
-    return
+    return false
   }
   saving.value = true
   try {
@@ -439,13 +461,13 @@ async function saveDoc() {
     const url = selected.value ? `/admin/help/docs/${selected.value.id}` : '/admin/help/docs'
     const method = selected.value ? 'patch' : 'post'
     const data = await api[method](url, payload)
-    dirty.value = false
-    selected.value = data.doc
-    form.value = toForm(data.doc)
+    applyForm(data.doc)
     await load(true)
     ElMessage.success('已保存，帮助页面已同步更新')
+    return true
   } catch (err) {
     ElMessage.error(err.message || '保存失败')
+    return false
   } finally {
     saving.value = false
   }
@@ -463,7 +485,7 @@ async function removeDoc() {
     ElMessage.success('已删除')
     selected.value = null
     form.value = null
-    dirty.value = false
+    baseline.value = null
     await load(true)
   } catch (err) {
     ElMessage.error(err.message || '删除失败')
@@ -473,7 +495,7 @@ async function removeDoc() {
 onMounted(() => {
   load()
   offEvent = onEvent('help', () => {
-    if (dirty.value) ElMessage.info('帮助文档已被其他管理员更新，请刷新查看')
+    if (isDirty.value) ElMessage.info('帮助文档已被其他管理员更新，请刷新查看')
     else load(true)
   })
 })

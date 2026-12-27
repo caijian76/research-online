@@ -18,6 +18,8 @@ spec:
       labels:
         app: postgres
     spec:
+      nodeSelector:
+        node-role.kubernetes.io/control-plane: ""
       containers:
         - name: postgres
           image: docker.1ms.run/library/postgres:16-alpine

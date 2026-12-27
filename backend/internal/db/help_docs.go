@@ -23,11 +23,13 @@ func scanHelpDoc(row interface{ Scan(dest ...any) error }) (models.HelpDoc, erro
 }
 
 func (d *DB) ListHelpDocs(ctx context.Context, publishedOnly bool) ([]models.HelpDoc, error) {
-	query := `SELECT ` + helpDocColumns + ` FROM help_docs`
+	query := `SELECT h.id, h.slug, h.title, h.group_name, h.sort, h.content, h.published,
+		h.updated_by, h.updated_by_name, h.created_at, h.updated_at
+		FROM help_docs h LEFT JOIN help_doc_groups g ON g.name = h.group_name`
 	if publishedOnly {
-		query += ` WHERE published = TRUE`
+		query += ` WHERE h.published = TRUE`
 	}
-	query += ` ORDER BY group_name, sort, id`
+	query += ` ORDER BY COALESCE(g.sort, 2147483647), h.group_name, h.sort, h.id`
 	rows, err := d.pool.Query(ctx, query)
 	if err != nil {
 		return nil, err

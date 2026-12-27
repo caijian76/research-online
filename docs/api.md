@@ -636,7 +636,7 @@ Coder / Jupyter 共用此结构。
 
 | 接口 | 请求 | 响应 |
 |---|---|---|
-| `GET /api/help/docs` | — | `{docs: HelpDoc[], groups: HelpDocGroup[]}`（仅已发布文档；文档按 `group_name, sort, id`，分组按 `groups` 顺序） |
+| `GET /api/help/docs` | — | `{docs: HelpDoc[], groups: HelpDocGroup[]}`（仅已发布文档；文档按 `help_doc_groups.sort`（未登记分组排最后）、组内 `sort, id` 排序，与 `groups` 顺序一致） |
 | `GET /api/help/docs/{slug}` | — | `{doc: HelpDoc}`；不存在或未发布 404 |
 | `GET /api/help/assets/{filename}` | — | 图片二进制；`Content-Type` 为实际类型，`Cache-Control: public, max-age=31536000, immutable`；文件名须为 32 位 hex + 合法扩展名，否则 404 |
 
