@@ -125,7 +125,13 @@ const actionLabels = {
   help_doc_delete: '删除帮助文档',
   help_doc_groups_reorder: '调整帮助文档分组顺序',
   help_image_upload: '上传帮助文档图片',
-  help_image_delete: '删除帮助文档图片'
+  help_image_delete: '删除帮助文档图片',
+  message_send: '发送站内消息',
+  message_read: '标记消息已读',
+  message_delete: '删除站内消息',
+  message_clear: '清空站内消息',
+  resource_request_create: '提交资源申请',
+  resource_request_review: '审批资源申请'
 }
 
 const shortcuts = [

@@ -23,6 +23,7 @@ var ErrNotFound = errors.New("not found")
 var ErrSnapshotLimit = errors.New("snapshot limit reached")
 var ErrCategoryCodeTaken = errors.New("category code already taken")
 var ErrCategoryOrder = errors.New("category order list is incomplete or invalid")
+var ErrConflict = errors.New("conflict")
 
 const SnapshotLimitPerEnv = 5
 
@@ -301,6 +302,48 @@ CREATE TABLE IF NOT EXISTS help_assets (
 	uploaded_by_name TEXT NOT NULL DEFAULT '',
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS message_batches (
+	id BIGSERIAL PRIMARY KEY,
+	sender_id BIGINT NOT NULL DEFAULT 0,
+	sender_name TEXT NOT NULL DEFAULT '系统',
+	category TEXT NOT NULL DEFAULT 'notice',
+	title TEXT NOT NULL,
+	content TEXT NOT NULL DEFAULT '',
+	link TEXT NOT NULL DEFAULT '',
+	recipient_count INT NOT NULL DEFAULT 0,
+	created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_message_batches_sender ON message_batches(sender_id, id DESC);
+CREATE TABLE IF NOT EXISTS messages (
+	id BIGSERIAL PRIMARY KEY,
+	batch_id BIGINT NOT NULL DEFAULT 0,
+	sender_id BIGINT NOT NULL DEFAULT 0,
+	sender_name TEXT NOT NULL DEFAULT '系统',
+	recipient_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	category TEXT NOT NULL DEFAULT 'notice',
+	title TEXT NOT NULL,
+	content TEXT NOT NULL DEFAULT '',
+	link TEXT NOT NULL DEFAULT '',
+	read_at TIMESTAMPTZ,
+	created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_messages_recipient ON messages(recipient_id, read_at, id DESC);
+CREATE TABLE IF NOT EXISTS resource_requests (
+	id BIGSERIAL PRIMARY KEY,
+	user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	cpu_milli BIGINT NOT NULL DEFAULT 0,
+	mem_mi BIGINT NOT NULL DEFAULT 0,
+	storage_gi BIGINT NOT NULL DEFAULT 0,
+	reason TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'pending',
+	reviewed_by BIGINT NOT NULL DEFAULT 0,
+	reviewed_by_name TEXT NOT NULL DEFAULT '',
+	review_note TEXT NOT NULL DEFAULT '',
+	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+	reviewed_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_resource_requests_user ON resource_requests(user_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_resource_requests_status ON resource_requests(status, id DESC);
 `
 
 func (d *DB) Migrate(ctx context.Context) error {

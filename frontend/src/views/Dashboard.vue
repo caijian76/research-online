@@ -103,7 +103,10 @@
       </div>
 
       <div class="panel">
-        <h3 class="panel-title">个人资源配额</h3>
+        <div class="panel-title-row">
+          <h3 class="panel-title">个人资源配额</h3>
+          <el-button v-if="!auth.isAdmin" type="primary" size="small" @click="$router.push('/messages?tab=requests')">申请资源</el-button>
+        </div>
         <el-empty v-if="!(auth.user?.cpu_milli || auth.user?.mem_mi || auth.user?.storage_gi)" description="管理员尚未为您分配资源配额，请联系系统管理员" />
         <div v-else class="quota-row">
           <div class="quota-head">
@@ -184,6 +187,8 @@ onBeforeUnmount(() => offEvents())
 </script>
 
 <style scoped>
+.panel-title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.panel-title-row .panel-title { margin-bottom: 14px; }
 .quick-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
 .quick {
   display: flex; gap: 12px; align-items: center; padding: 16px; border: 1px solid #eef2f7;

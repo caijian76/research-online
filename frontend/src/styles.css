@@ -115,3 +115,5 @@ a { color: var(--rp-primary); text-decoration: none; }
   .sidebar .brand .name, .sidebar .brand .env, .sidebar .el-menu-item span, .sidebar .el-sub-menu__title span { display: none; }
   .main { margin-left: 64px; }
 }
+/* message popover */
+.msg-popper { padding: 12px 14px; }

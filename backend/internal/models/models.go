@@ -355,6 +355,49 @@ type HelpAsset struct {
 	CreatedAt      time.Time `json:"created_at"`
 }
 
+type Message struct {
+	ID          int64      `json:"id"`
+	BatchID     int64      `json:"batch_id"`
+	SenderID    int64      `json:"sender_id"`
+	SenderName  string     `json:"sender_name"`
+	RecipientID int64      `json:"recipient_id"`
+	Category    string     `json:"category"`
+	Title       string     `json:"title"`
+	Content     string     `json:"content"`
+	Link        string     `json:"link"`
+	ReadAt      *time.Time `json:"read_at"`
+	CreatedAt   time.Time  `json:"created_at"`
+}
+
+type MessageBatch struct {
+	ID             int64     `json:"id"`
+	SenderID       int64     `json:"sender_id"`
+	SenderName     string    `json:"sender_name"`
+	Category       string    `json:"category"`
+	Title          string    `json:"title"`
+	Content        string    `json:"content"`
+	Link           string    `json:"link"`
+	RecipientCount int       `json:"recipient_count"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+type ResourceRequest struct {
+	ID             int64      `json:"id"`
+	UserID         int64      `json:"user_id"`
+	Username       string     `json:"username"`
+	DisplayName    string     `json:"display_name"`
+	CPUMilli       int64      `json:"cpu_milli"`
+	MemMi          int64      `json:"mem_mi"`
+	StorageGi      int64      `json:"storage_gi"`
+	Reason         string     `json:"reason"`
+	Status         string     `json:"status"`
+	ReviewedBy     int64      `json:"reviewed_by"`
+	ReviewedByName string     `json:"reviewed_by_name"`
+	ReviewNote     string     `json:"review_note"`
+	CreatedAt      time.Time  `json:"created_at"`
+	ReviewedAt     *time.Time `json:"reviewed_at"`
+}
+
 type SourceSnapshot struct {
 	SnapshotID       int64     `json:"snapshot_id"`
 	SnapshotName     string    `json:"snapshot_name"`

@@ -442,6 +442,55 @@ Coder / Jupyter 共用此结构。
 
 > 图片二进制存储于 `help_assets.data`（`bytea`），按 `sha256` 去重；列表与详情接口不返回二进制。
 
+### Message
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | int64 | 消息 ID |
+| batch_id | int64 | 所属发送批次 ID |
+| sender_id | int64 | 发送人 ID（系统事件可为 0） |
+| sender_name | string | 发送人显示名 |
+| recipient_id | int64 | 收件人 ID |
+| category | string | `notice` 通知 / `request` 资源申请 / `approval` 审批结果 / `system` 系统 |
+| title | string | 消息标题 |
+| content | string | 消息正文 |
+| link | string | 可选站内路径或 https 链接 |
+| read_at | time.Time，可为 null | 已读时间；未读为 null，读后保留记录 |
+| created_at | time.Time | 投递时间 |
+
+### MessageBatch
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | int64 | 发送批次 ID |
+| sender_id | int64 | 发送人 ID |
+| sender_name | string | 发送人显示名 |
+| category | string | 消息类别 |
+| title | string | 标题 |
+| content | string | 正文 |
+| link | string | 跳转链接 |
+| recipient_count | int | 收件人数 |
+| created_at | time.Time | 发送时间 |
+
+### ResourceRequest
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | int64 | 申请单 ID |
+| user_id | int64 | 申请人 ID |
+| username | string | 申请人用户名 |
+| display_name | string | 申请人显示名 |
+| cpu_milli | int64 | 申请 CPU（毫核） |
+| mem_mi | int64 | 申请内存（MiB） |
+| storage_gi | int64 | 申请存储（GiB） |
+| reason | string | 申请说明 |
+| status | string | `pending` / `approved` / `rejected` |
+| reviewed_by | int64 | 审批人 ID |
+| reviewed_by_name | string | 审批人显示名 |
+| review_note | string | 审批备注 |
+| created_at | time.Time | 提交时间 |
+| reviewed_at | time.Time，可为 null | 审批时间 |
+
 ## 2. 公开接口
 
 | 接口 | 请求 | 响应 |
@@ -451,7 +500,7 @@ Coder / Jupyter 共用此结构。
 | `POST /api/auth/login` | `{username, password}` | 200 `{token, user: User}`；401 用户名或密码错误，403 账号禁用 |
 | `GET /api/events` | WebSocket，可选 `?token=` | 服务端先发 `{type:"ready"}`，之后 `{type:"change", scopes:[...], ts}`；30s Ping 保活 |
 
-`/api/events` 的 scope 取值：`environments` / `env` / `ports` / `snapshots` / `storages` / `users` / `templates` / `settings` / `images` / `audit` / `overview` / `help`。
+`/api/events` 的 scope 取值：`environments` / `env` / `ports` / `snapshots` / `storages` / `users` / `templates` / `settings` / `images` / `audit` / `overview` / `help` / `messages`。
 
 ## 3. 当前用户
 
@@ -610,7 +659,7 @@ Coder / Jupyter 共用此结构。
 | `PUT /api/admin/settings` | `PlatformLimits`（超分率 1–5，服务端按 worker 节点重新计算 `cpu_milli`/`mem_mi`） | `PlatformLimits`；无可用 worker 或资源不足 400 |
 | `GET /api/admin/users` | — | `User[]`（含个人配额与用量字段） |
 | `POST /api/admin/users` | `{username, password, display_name, email, role, is_platform_admin, cpu_milli, mem_mi, storage_gi}` | 201 `User`；用户名 3–32 位，密码 ≥8 位，`role` ∈ `admin`/`developer`（兼容 `platform_admin`/`unit_admin`/`member` 映射） |
-| `PATCH /api/admin/users/{id}` | `{display_name, email, is_platform_admin?, disabled?, password?, role?, cpu_milli?, mem_mi?, storage_gi?}` | `User`；不能取消自己的管理员权限或禁用自己；配额冲突 409 |
+| `PATCH /api/admin/users/{id}` | `{display_name, email, is_platform_admin?, disabled?, password?, role?, cpu_milli?, mem_mi?, storage_gi?}` | `User`；不能取消自己的管理员权限或禁用自己；配额冲突 409；若 CPU/内存/存储配额有变化，自动向该用户投递 `system` 消息「资源配额已调整」（含前后对比与增减量），并将配额变更摘要写入 `update_user` 审计日志 detail |
 | `DELETE /api/admin/users/{id}` | — | `{message:"用户已删除"}`；不能删除自己，须保留至少 1 名平台管理员，有环境/共享存储时 409 |
 | `GET /api/admin/templates` | — | `Template[]`（含停用） |
 | `POST /api/admin/templates` | `Template`（`scope` 固定 `platform`） | 201 `Template` |
@@ -642,6 +691,25 @@ Coder / Jupyter 共用此结构。
 
 > 图片 GET 接口公开，依靠不可枚举的 32 位随机文件名作访问凭证（`<img>` 无法携带 Bearer 头）；上传与删除仅限平台管理员，写操作写入审计日志并广播 `help` scope。
 
-## 10. 静态资源
+## 10. 站内消息与资源申请（登录用户）
+
+消息按收件人独立落库；「标为已读」保留记录，用户需手动清空已读或全部消息。管理员群发时扇出为每位收件人一条记录，发送批次保留在 `message_batches`。
+
+| 接口 | 请求 | 响应 |
+|---|---|---|
+| `GET /api/messages` | query：`limit`（默认 100，最大 200） | `{messages: Message[], unread_count: int}`（仅本人，未读优先、其次按 id 倒序） |
+| `PATCH /api/messages/{id}/read` | — | `{status:"ok"}`；仅本人消息可标记，不存在 404 |
+| `DELETE /api/messages/{id}` | — | `{status:"ok"}`；仅本人消息可删除，不存在 404 |
+| `POST /api/messages/clear` | `{only_read: bool}`（默认 true） | `{deleted: int}`；`only_read=true` 仅删已读，false 清空全部 |
+| `GET /api/admin/messages/sent` | query：`limit`（默认 50，最大 200） | `{batches: MessageBatch[]}`（仅本人发送批次） |
+| `POST /api/admin/messages` | `{recipient_ids: int[] \| "all", title, content, category?, link?}` | `{batch: MessageBatch, sent: int}`；标题 ≤100 字、正文 ≤2000 字、单次 ≤500 人；收件人无有效用户 400 |
+| `GET /api/resource-requests` | query：`status` 可选（pending/approved/rejected） | `{requests: ResourceRequest[]}`（仅本人） |
+| `POST /api/resource-requests` | `{cpu_milli, mem_mi, storage_gi, reason}` | 201 `{request: ResourceRequest}`；至少一项资源 >0，说明 ≤1000 字；自动向所有平台管理员投递 `request` 消息 |
+| `GET /api/admin/resource-requests` | query：`status` 可选 | `{requests: ResourceRequest[]}`（全部申请） |
+| `POST /api/admin/resource-requests/{id}/review` | `{status: "approved"\|"rejected", review_note?}` | `{request: ResourceRequest}`；审批通过后向申请人投递 `approval` 消息，审批**不自动修改用户配额**；已处理返回 409，不存在 404 |
+
+> 所有消息与申请写操作写入审计日志，并广播 `messages` scope；消息 `category` 支持 `notice` / `request` / `approval` / `system`。
+
+## 11. 静态资源
 
 除 `/api/` 前缀外的其余路径由 SPA handler 兜底，返回 `web/index.html`；`/api/` 下未匹配的路径返回 404。

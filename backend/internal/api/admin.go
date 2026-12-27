@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"regexp"
 	"strings"
@@ -166,9 +167,69 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request, u *mod
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.db.Audit(r.Context(), u.ID, u.Username, "update_user", target.Username, role)
-	updated, _ := s.db.GetUserByID(r.Context(), id)
+	updated, err := s.db.GetUserByID(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取更新后的用户失败")
+		return
+	}
+	messageContent, auditSummary := quotaChangeDetails(*target, *updated)
+	detail := strings.TrimSpace(role + " " + auditSummary)
+	s.db.Audit(r.Context(), u.ID, u.Username, "update_user", target.Username, detail)
+	if messageContent != "" {
+		operator := u.DisplayName
+		if operator == "" {
+			operator = u.Username
+		}
+		if _, err := s.db.SendMessage(r.Context(), &models.MessageBatch{
+			SenderID:   u.ID,
+			SenderName: operator,
+			Category:   "system",
+			Title:      "资源配额已调整",
+			Content:    fmt.Sprintf("管理员 %s 调整了您的个人资源配额：\n\n%s\n\n调整后配额：CPU %s 核 / 内存 %s GiB / 存储 %d GiB",
+				operator, messageContent, formatMilliCPU(updated.CPUMilli), formatMemGi(updated.MemMi), updated.StorageGi),
+			Link: "/",
+		}, []int64{updated.ID}); err != nil {
+			log.Printf("send quota change message failed: %v", err)
+		}
+	}
 	writeJSON(w, http.StatusOK, updated)
+}
+
+// quotaChangeDetails 对比配额调整前后，返回发给用户的详细变化说明与审计摘要；未变化时返回空串。
+func quotaChangeDetails(before, after models.User) (string, string) {
+	type quotaItem struct {
+		name   string
+		unit   string
+		old    int64
+		now    int64
+		format func(int64) string
+	}
+	items := []quotaItem{
+		{"CPU", "核", before.CPUMilli, after.CPUMilli, formatMilliCPU},
+		{"内存", "GiB", before.MemMi, after.MemMi, formatMemGi},
+		{"存储", "GiB", before.StorageGi, after.StorageGi, func(v int64) string { return fmt.Sprintf("%d", v) }},
+	}
+	var lines, auditParts []string
+	changed := false
+	for _, it := range items {
+		if it.old == it.now {
+			lines = append(lines, fmt.Sprintf("%s：%s %s（未变）", it.name, it.format(it.old), it.unit))
+			continue
+		}
+		changed = true
+		delta := it.now - it.old
+		sign := ""
+		if delta > 0 {
+			sign = "+"
+		}
+		lines = append(lines, fmt.Sprintf("%s：%s %s → %s %s（%s%s %s）",
+			it.name, it.format(it.old), it.unit, it.format(it.now), it.unit, sign, it.format(delta), it.unit))
+		auditParts = append(auditParts, fmt.Sprintf("%s %s→%s%s", it.name, it.format(it.old), it.format(it.now), it.unit))
+	}
+	if !changed {
+		return "", ""
+	}
+	return strings.Join(lines, "\n"), "配额变更: " + strings.Join(auditParts, ", ")
 }
 
 func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request, u *models.User) {

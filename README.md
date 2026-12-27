@@ -56,6 +56,11 @@
   - 研发人员点击侧栏「帮助文档」在新标签页打开仿 AutoDL 风格的阅读页（分组目录、搜索、页内 TOC、上下页导航），仅登录用户可访问。
   - 图片上传支持选择/粘贴/拖拽，二进制存于数据库 `bytea` 字段并按 sha256 去重；「图片管理」弹窗可查看引用状态、单条删除或批量清理未使用图片，仍被引用的图片禁止删除。
 
+- **站内消息与资源申请**
+  - 顶栏用户信息左侧提供铃铛图标与未读红点，点击可查看最近消息、标记已读或删除；已读消息保留，需手动「清空已读」或「清空全部」。
+  - 平台管理员可向全体或指定用户发送消息，并在「消息中心 → 已发送」查看发送批次；研发人员可提交资源申请（CPU/内存/存储与说明），管理员在「消息中心 → 资源申请审批」通过或驳回，审批结果通过站内消息通知申请人（审批不自动修改配额，需管理员在用户管理中手动调整）。
+  - 消息按收件人独立落库，写操作写入审计日志并通过 `/api/events` 广播 `messages` scope，在线用户实时刷新。
+
 ---
 
 ## 架构
@@ -101,7 +106,7 @@ research-platform/
 ├── backend/                     # Go 后端
 │   ├── cmd/server/main.go       # 入口：配置、迁移、种子数据、HTTP 服务
 │   ├── internal/
-│   │   ├── api/                 # 路由、认证中间件、环境/模板/用户/WebSSH、帮助文档与图片
+│   │   ├── api/                 # 路由、认证中间件、环境/模板/用户/WebSSH、帮助文档与图片、站内消息与资源申请
 │   │   ├── auth/                # JWT、bcrypt、AES-GCM 加解密
 │   │   ├── config/              # 环境变量配置
 │   │   ├── db/                  # PostgreSQL 访问与表结构
@@ -110,7 +115,7 @@ research-platform/
 │   └── web/                     # 前端构建产物（Vite 输出，后端静态托管）
 ├── frontend/                    # Vue 3 前端
 │   └── src/
-│       ├── views/               # 工作台、科研环境、用户、模板、个人模板、自定义镜像、共享存储、WebSSH、审计日志、帮助文档（HelpDocs/HelpAdmin）等
+│       ├── views/               # 工作台、科研环境、用户、模板、个人模板、自定义镜像、共享存储、WebSSH、审计日志、帮助文档（HelpDocs/HelpAdmin）、消息中心（Messages）等
 │       ├── components/          # 布局、连接对话框
 │       ├── router/              # 路由与登录守卫
 │       ├── stores/              # Pinia 认证状态
@@ -399,6 +404,15 @@ kubectl -n research-system rollout restart deployment/research-platform
 - **图片管理**：后台「图片管理」弹窗列出已上传图片、大小、上传人、引用状态，支持单条删除与「清理全部未使用图片」；仍被文档引用的图片禁止删除（服务端 409 兜底）。
 - **内容同步**：首次启动自动写入初始文档与默认分组顺序；文档、分组与图片变更写入审计日志，并通过 `/api/events` 广播 `help` scope，在线用户自动刷新。
 
+### 站内消息与资源申请
+
+- **入口**：顶栏用户信息左侧的铃铛图标（带未读红点计数）与侧栏「消息中心」`/messages`。
+- **已读与清空**：点击「标为已读」后消息仍保留在收件箱；通过「清空已读」或「清空全部」手动删除，也可逐条删除。
+- **管理员群发**：「消息中心 → 发送消息」可选择全体用户或指定用户，填写标题、正文、类别与可选跳转链接；「已发送」展示发送批次历史。
+- **资源申请**：研发人员在「消息中心 → 申请资源」填写 CPU/内存/存储与用途提交；管理员收到 `request` 消息后在「资源申请审批」中通过或驳回并填写备注，申请人收到 `approval` 结果消息。审批**不会自动修改配额**，需管理员在「用户管理」中手动调整。
+- **实时同步**：消息与申请写操作写入审计日志并广播 `messages` scope，在线用户铃铛红点与消息列表自动刷新；新增未读时弹出通知提示。
+- **配额调整自动通知**：管理员在「用户管理」中修改用户 CPU/内存/存储配额后，系统自动向该用户投递「资源配额已调整」消息（含每项配额的前后对比与增减量），并将配额变更摘要写入 `update_user` 审计日志；仅修改密码、角色等不改变配额的操作不会发消息。
+
 ---
 
 ## 容器与镜像要求
@@ -492,6 +506,9 @@ RootPV 环境会：
 | `help_docs` | 帮助文档：slug、标题、分组名、组内排序、Markdown 原文、发布状态、最后编辑人 |
 | `help_doc_groups` | 帮助文档侧栏分组顺序（名称、排序值），启动时自动同步现有分组 |
 | `help_assets` | 帮助文档图片：32 位随机文件名、sha256 去重、类型、大小、`bytea` 二进制、上传人 |
+| `message_batches` | 站内消息发送批次：发送人、类别、标题、正文、链接、收件人数、时间 |
+| `messages` | 个人收件箱：批次 ID、发送人、收件人、类别、标题、正文、链接、已读时间、投递时间 |
+| `resource_requests` | 资源申请单：申请人、CPU/内存/存储、说明、状态、审批人、审批备注与时间 |
 
 说明：
 
@@ -525,6 +542,8 @@ kubectl -n research-system exec deploy/postgres -- \
 | 自定义镜像 | `GET/POST /custom-images`、`GET/DELETE /custom-images/{id}`、`POST /custom-images/{id}/retire|republish`、`GET /custom-images/source-snapshots` |
 | 共享存储 | 个人：`GET/POST /shared-storages`、`PATCH/DELETE /shared-storages/{id}`；公共：`GET /public-storages`、`POST/PATCH/DELETE /public-storages`（管理员写操作）；`GET /environments/{id}/shared-storages` |
 | 帮助文档 | 登录用户：`GET /help/docs`、`GET /help/docs/{slug}`、`GET /help/assets/{filename}`；管理员：`GET/POST /admin/help/docs`、`PATCH/DELETE /admin/help/docs/{id}`、`PUT /admin/help/groups/order`、`GET/POST /admin/help/images`、`DELETE /admin/help/images/{id}` |
+| 站内消息 | `GET /messages`、`PATCH /messages/{id}/read`、`DELETE /messages/{id}`、`POST /messages/clear`；管理员：`GET /admin/messages/sent`、`POST /admin/messages` |
+| 资源申请 | `GET/POST /resource-requests`；管理员：`GET /admin/resource-requests`、`POST /admin/resource-requests/{id}/review` |
 | 健康检查 | `GET /api/healthz` |
 
 > `DELETE /api/admin/audit-logs` 默认清理 7 天以前的日志，可用 `days` 指定 1–3650 天；带 `dry_run=1` 时只返回待删除条数，不执行删除。
@@ -622,6 +641,7 @@ kubectl -n research-system scale deploy/research-platform --replicas=1
 - 审计日志记录了关键管理操作；平台管理员可通过「审计日志」页面或 `GET /api/admin/audit-logs` 查询，并导出 CSV。
 - 帮助文档 Markdown 经 DOMPurify 消毒，并限制图片/链接 `src` 为站内图片路径、站内相对路径或 `https`；仅平台管理员可编辑文档、调整分组与上传/删除图片。
 - 帮助文档图片按魔数校验真实类型（PNG/JPEG/WebP/GIF）、限制 ≤5MB，使用 32 位随机文件名并按 sha256 去重；仍被文档引用的图片禁止删除。
+- 站内消息按收件人隔离，查询、已读、删除与清空均校验 `recipient_id`；发送消息与审批资源申请仅限平台管理员，写操作写入审计日志。
 
 ---
 

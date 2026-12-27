@@ -143,6 +143,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/admin/help/images", s.withAdmin(s.handleListHelpImages))
 	mux.HandleFunc("DELETE /api/admin/help/images/{id}", s.withAdmin(s.handleDeleteHelpImage))
 
+	mux.HandleFunc("GET /api/messages", s.withAuth(s.handleListMessages))
+	mux.HandleFunc("PATCH /api/messages/{id}/read", s.withAuth(s.handleReadMessage))
+	mux.HandleFunc("DELETE /api/messages/{id}", s.withAuth(s.handleDeleteMessage))
+	mux.HandleFunc("POST /api/messages/clear", s.withAuth(s.handleClearMessages))
+	mux.HandleFunc("GET /api/admin/messages/sent", s.withAdmin(s.handleListSentMessages))
+	mux.HandleFunc("POST /api/admin/messages", s.withAdmin(s.handleSendAdminMessage))
+	mux.HandleFunc("GET /api/resource-requests", s.withAuth(s.handleListResourceRequests))
+	mux.HandleFunc("POST /api/resource-requests", s.withAuth(s.handleCreateResourceRequest))
+	mux.HandleFunc("GET /api/admin/resource-requests", s.withAdmin(s.handleAdminListResourceRequests))
+	mux.HandleFunc("POST /api/admin/resource-requests/{id}/review", s.withAdmin(s.handleReviewResourceRequest))
+
 	mux.Handle("/", s.webFS)
 	return s.broadcastMiddleware(logMiddleware(mux))
 }
@@ -222,15 +233,21 @@ func scopesForWrite(method, path string) []string {
 	// 自定义镜像
 	case strings.HasPrefix(path, "/api/custom-images"):
 		return []string{"images"}
-	// 用户管理
+	// 用户管理（配额调整会向用户投递站内消息）
 	case strings.HasPrefix(path, "/api/admin/users"):
-		return []string{"users", "overview"}
+		return []string{"users", "overview", "messages"}
 	// 平台设置
 	case path == "/api/admin/settings":
 		return []string{"settings", "overview"}
 	// 帮助文档
 	case strings.HasPrefix(path, "/api/admin/help"):
 		return []string{"help"}
+	// 站内消息与资源申请
+	case strings.HasPrefix(path, "/api/messages"),
+		strings.HasPrefix(path, "/api/admin/messages"),
+		strings.HasPrefix(path, "/api/resource-requests"),
+		strings.HasPrefix(path, "/api/admin/resource-requests"):
+		return []string{"messages"}
 	}
 	return nil
 }

@@ -22,6 +22,7 @@ const routes = [
       { path: 'settings', name: 'settings', component: () => import('@/views/Settings.vue'), meta: { admin: true } },
       { path: 'audit-logs', name: 'audit-logs', component: () => import('@/views/AuditLogs.vue'), meta: { admin: true } },
       { path: 'help/admin', name: 'help-admin', component: () => import('@/views/HelpAdmin.vue'), meta: { admin: true } },
+      { path: 'messages', name: 'messages', component: () => import('@/views/Messages.vue') },
       { path: 'password', name: 'password', component: () => import('@/views/Password.vue') }
     ]
   },
