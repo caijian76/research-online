@@ -118,8 +118,8 @@
             </button>
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item command="password">修改密码</el-dropdown-item>
-                <el-dropdown-item divided command="logout">退出登录</el-dropdown-item>
+                <el-dropdown-item v-if="!auth.user?.oauth_sub" command="password">修改密码</el-dropdown-item>
+                <el-dropdown-item :divided="!auth.user?.oauth_sub" command="logout">退出登录</el-dropdown-item>
               </el-dropdown-menu>
             </template>
           </el-dropdown>

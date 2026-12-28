@@ -27,6 +27,8 @@
 | username | string | |
 | display_name | string | |
 | email | string | |
+| phone | string | 手机号，OAuth 登录时从头歌导入 |
+| oauth_sub | string | 头歌 OAuth 用户标识（`sub`） |
 | is_platform_admin | bool | 是否平台管理员 |
 | cpu_milli | int64 | 个人 CPU 上限（毫核） |
 | mem_mi | int64 | 个人内存上限（MiB） |
@@ -499,6 +501,15 @@ Coder / Jupyter 共用此结构。
 | `GET /api/healthz` | — | `{status:"ok", time}`；DB 异常返回 503 |
 | `POST /api/auth/login` | `{username, password}` | 200 `{token, user: User}`；401 用户名或密码错误，403 账号禁用 |
 | `GET /api/events` | WebSocket，可选 `?token=` | 服务端先发 `{type:"ready"}`，之后 `{type:"change", scopes:[...], ts}`；30s Ping 保活 |
+
+### OAuth 2.0 登录（头歌平台）
+
+| 接口 | 请求 | 响应 |
+|---|---|---|
+| `GET /api/auth/oauth/providers` | — | 200 `{providers:[{id, name, icon, start_url}]}`；未启用时为空数组 |
+| `GET /api/auth/oauth/educoder/start` | 可选 `?redirect=<站内相对路径>` | 302 至头歌授权页，并下发 5 分钟有效的签名 `rp_oauth_state` Cookie |
+| `GET /api/auth/oauth/educoder/callback` | 头歌回调 `?code=...&state=...` | 校验 state、换取 access_token、读取用户信息；首次登录自动创建 0 配额研发人员（需 `OAUTH_EDUCODER_AUTO_CREATE=true`）；302 至 `/login?oauth_callback=1&redirect=...` 并下发 60 秒一次性 `rp_oauth_ticket` Cookie |
+| `POST /api/auth/oauth/exchange` | — | 200 `{token, user: User}`；用一次性 Cookie 换取平台 JWT，401 表示凭据失效 |
 
 `/api/events` 的 scope 取值：`environments` / `env` / `ports` / `snapshots` / `storages` / `users` / `templates` / `settings` / `images` / `audit` / `overview` / `help` / `messages`。
 

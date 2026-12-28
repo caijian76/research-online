@@ -63,6 +63,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/events", s.handleEventsWS)
 	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
+	mux.HandleFunc("GET /api/auth/oauth/providers", s.handleOAuthProviders)
+	mux.HandleFunc("GET /api/auth/oauth/educoder/start", s.handleOAuthEducoderStart)
+	mux.HandleFunc("GET /api/auth/oauth/educoder/callback", s.handleOAuthEducoderCallback)
+	mux.HandleFunc("POST /api/auth/oauth/exchange", s.handleOAuthExchange)
 
 	mux.HandleFunc("GET /api/me", s.withAuth(s.handleMe))
 	mux.HandleFunc("POST /api/me/password", s.withAuth(s.handleChangePassword))
@@ -373,7 +377,15 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user, err := s.db.GetUserByUsername(r.Context(), strings.TrimSpace(req.Username))
-	if err != nil || !auth.CheckPassword(user.PasswordHash, req.Password) {
+	if err != nil || user == nil {
+		writeError(w, http.StatusUnauthorized, "用户名或密码错误")
+		return
+	}
+	if user.OAuthSub != "" {
+		writeError(w, http.StatusForbidden, "该账号已绑定头歌平台登录，请使用「使用头歌平台登录」")
+		return
+	}
+	if !auth.CheckPassword(user.PasswordHash, req.Password) {
 		writeError(w, http.StatusUnauthorized, "用户名或密码错误")
 		return
 	}
@@ -451,6 +463,10 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, u *models.User
 }
 
 func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request, u *models.User) {
+	if u.OAuthSub != "" {
+		writeError(w, http.StatusForbidden, "该账号已绑定头歌平台登录，不支持修改密码")
+		return
+	}
 	var req struct {
 		OldPassword string `json:"old_password"`
 		NewPassword string `json:"new_password"`

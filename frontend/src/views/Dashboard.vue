@@ -107,7 +107,7 @@
           <h3 class="panel-title">个人资源配额</h3>
           <el-button v-if="!auth.isAdmin" type="primary" size="small" @click="$router.push('/messages?tab=requests')">申请资源</el-button>
         </div>
-        <el-empty v-if="!(auth.user?.cpu_milli || auth.user?.mem_mi || auth.user?.storage_gi)" description="管理员尚未为您分配资源配额，请联系系统管理员" />
+        <el-empty v-if="!(auth.user?.cpu_milli || auth.user?.mem_mi || auth.user?.storage_gi)" description="您暂时未分配资源配额，请点击申请资源按钮先申请资源额度" />
         <div v-else class="quota-row">
           <div class="quota-head">
             <div><b>{{ auth.user?.display_name || auth.user?.username }}</b></div>

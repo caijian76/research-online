@@ -8,6 +8,8 @@ type User struct {
 	PasswordHash    string    `json:"-"`
 	DisplayName     string    `json:"display_name"`
 	Email           string    `json:"email"`
+	Phone           string    `json:"phone"`
+	OAuthSub        string    `json:"oauth_sub"`
 	IsPlatformAdmin bool      `json:"is_platform_admin"`
 	CPUMilli        int64     `json:"cpu_milli"`
 	MemMi           int64     `json:"mem_mi"`

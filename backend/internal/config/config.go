@@ -35,6 +35,16 @@ type Config struct {
 	CustomImageBuildTimeout      time.Duration
 	CustomImageMaxConcurrent     int
 	CustomImageMaxLayerBytes     int64
+
+	OAuthEducoderEnabled     bool
+	OAuthEducoderClientID    string
+	OAuthEducoderClientSecret string
+	OAuthEducoderAuthURL     string
+	OAuthEducoderTokenURL    string
+	OAuthEducoderUserinfoURL string
+	OAuthEducoderRedirectURI string
+	OAuthEducoderScope       string
+	OAuthEducoderAutoCreate  bool
 }
 
 func getenv(key, def string) string {
@@ -107,5 +117,15 @@ func Load() Config {
 		CustomImageBuildTimeout:      time.Duration(timeoutMin) * time.Minute,
 		CustomImageMaxConcurrent:     maxConcurrent,
 		CustomImageMaxLayerBytes:     maxLayerGi * 1024 * 1024 * 1024,
+
+		OAuthEducoderEnabled:      getenvBool("OAUTH_EDUCODER_ENABLED", false),
+		OAuthEducoderClientID:     getenv("OAUTH_EDUCODER_CLIENT_ID", ""),
+		OAuthEducoderClientSecret: getenv("OAUTH_EDUCODER_CLIENT_SECRET", ""),
+		OAuthEducoderAuthURL:      getenv("OAUTH_EDUCODER_AUTH_URL", "https://data.educoder.net/oauth/authorize"),
+		OAuthEducoderTokenURL:     getenv("OAUTH_EDUCODER_TOKEN_URL", "https://data.educoder.net/oauth/token"),
+		OAuthEducoderUserinfoURL:  getenv("OAUTH_EDUCODER_USERINFO_URL", "https://data.educoder.net/oauth2/get_user_info.json"),
+		OAuthEducoderRedirectURI:  getenv("OAUTH_EDUCODER_REDIRECT_URI", ""),
+		OAuthEducoderScope:        getenv("OAUTH_EDUCODER_SCOPE", "openid profile email"),
+		OAuthEducoderAutoCreate:   getenvBool("OAUTH_EDUCODER_AUTO_CREATE", true),
 	}
 }

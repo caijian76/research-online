@@ -5,12 +5,18 @@
         <el-input v-model="form.username" :disabled="!!editing" placeholder="3-32 位字母/数字/下划线" />
       </el-form-item>
       <el-form-item label="显示名称">
-        <el-input v-model="form.display_name" maxlength="40" />
+        <el-input v-model="form.display_name" maxlength="40" :disabled="isOAuthUser" />
       </el-form-item>
       <el-form-item label="邮箱">
-        <el-input v-model="form.email" maxlength="120" />
+        <el-input v-model="form.email" maxlength="120" :disabled="isOAuthUser" />
       </el-form-item>
-      <el-form-item :label="editing ? '重置密码' : '初始密码'" :required="!editing">
+      <el-form-item label="手机号">
+        <el-input v-model="form.phone" maxlength="40" placeholder="选填" :disabled="isOAuthUser" />
+      </el-form-item>
+      <div v-if="isOAuthUser" class="small muted oauth-hint">
+        该账号已绑定头歌平台登录：显示名称、邮箱、手机号由头歌同步，且不支持密码登录与修改密码；管理员仍可调整角色、禁用状态和资源配额。
+      </div>
+      <el-form-item v-if="!isOAuthUser" :label="editing ? '重置密码' : '初始密码'" :required="!editing">
         <el-input v-model="form.password" type="password" show-password :placeholder="editing ? '留空则不修改' : '至少 8 位'" />
       </el-form-item>
       <el-form-item label="角色" required>
@@ -64,9 +70,11 @@ const editing = ref(null)
 const saving = ref(false)
 const overview = ref({})
 const form = reactive({
-  username: '', display_name: '', email: '', password: '', role: 'developer',
+  username: '', display_name: '', email: '', phone: '', password: '', role: 'developer',
   cpu_cores: 0, mem_gib: 0, storage_gib: 0, disabled: false
 })
+
+const isOAuthUser = computed(() => !!editing.value?.oauth_sub)
 
 const maxQuota = computed(() => {
   const limits = overview.value.platform_limits
@@ -89,7 +97,7 @@ async function refreshOverview() {
 function openCreate() {
   editing.value = null
   Object.assign(form, {
-    username: '', display_name: '', email: '', password: '', role: 'developer',
+    username: '', display_name: '', email: '', phone: '', password: '', role: 'developer',
     cpu_cores: 0, mem_gib: 0, storage_gib: 0, disabled: false
   })
   refreshOverview()
@@ -102,6 +110,7 @@ function openEdit(row) {
     username: row.username,
     display_name: row.display_name,
     email: row.email,
+    phone: row.phone || '',
     password: '',
     role: row.is_platform_admin ? 'admin' : 'developer',
     cpu_cores: Number(row.cpu_milli || 0) / 1000,
@@ -151,11 +160,12 @@ async function save() {
       const payload = {
         display_name: form.display_name,
         email: form.email,
+        phone: form.phone,
         role: form.role,
         disabled: form.disabled,
         ...quota
       }
-      if (form.password) payload.password = form.password
+      if (!isOAuthUser.value && form.password) payload.password = form.password
       await api.patch(`/admin/users/${editing.value.id}`, payload)
       ElMessage.success('用户已更新')
     } else {
@@ -164,6 +174,7 @@ async function save() {
         password: form.password,
         display_name: form.display_name,
         email: form.email,
+        phone: form.phone,
         role: form.role,
         ...quota
       })
@@ -183,4 +194,5 @@ defineExpose({ openCreate, openEdit, openEditByID })
 <style scoped>
 .unit { margin-left: 8px; color: #6b7280; font-size: 13px; }
 .quota-max { margin-left: 12px; }
+.oauth-hint { margin: -4px 0 14px 100px; line-height: 1.5; }
 </style>

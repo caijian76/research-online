@@ -7,7 +7,9 @@
       </div>
     </div>
     <div class="panel" style="max-width: 480px">
-      <el-form :model="form" label-width="90px">
+      <el-alert v-if="auth.user?.oauth_sub" type="info" :closable="false" show-icon
+        title="该账号已绑定头歌平台登录，密码登录与修改密码已禁用，请通过「使用头歌平台登录」进入平台。" />
+      <el-form v-else :model="form" label-width="90px">
         <el-form-item label="原密码" required>
           <el-input v-model="form.old_password" type="password" show-password />
         </el-form-item>

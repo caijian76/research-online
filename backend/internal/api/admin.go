@@ -28,6 +28,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request, u *mod
 		Password    string `json:"password"`
 		DisplayName string `json:"display_name"`
 		Email       string `json:"email"`
+		Phone       string `json:"phone"`
 		Role        string `json:"role"`
 		IsAdmin     bool   `json:"is_platform_admin"`
 		CPUMilli    int64  `json:"cpu_milli"`
@@ -70,7 +71,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request, u *mod
 		return
 	}
 	isAdmin := role == "admin"
-	user, err := s.db.ReserveCreateUser(r.Context(), req.Username, req.Password, req.DisplayName, req.Email, isAdmin, req.CPUMilli, req.MemMi, req.StorageGi)
+	user, err := s.db.ReserveCreateUser(r.Context(), req.Username, req.Password, req.DisplayName, req.Email, strings.TrimSpace(req.Phone), "", isAdmin, req.CPUMilli, req.MemMi, req.StorageGi)
 	if err != nil {
 		var qe *db.QuotaError
 		if errors.As(err, &qe) {
@@ -96,19 +97,34 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request, u *mod
 		return
 	}
 	var req struct {
-		DisplayName string `json:"display_name"`
-		Email       string `json:"email"`
-		IsAdmin     *bool  `json:"is_platform_admin"`
-		Disabled    *bool  `json:"disabled"`
-		Password    string `json:"password"`
-		Role        string `json:"role"`
-		CPUMilli    *int64 `json:"cpu_milli"`
-		MemMi       *int64 `json:"mem_mi"`
-		StorageGi   *int64 `json:"storage_gi"`
+		DisplayName *string `json:"display_name"`
+		Email       *string `json:"email"`
+		Phone       *string `json:"phone"`
+		IsAdmin     *bool   `json:"is_platform_admin"`
+		Disabled    *bool   `json:"disabled"`
+		Password    string  `json:"password"`
+		Role        string  `json:"role"`
+		CPUMilli    *int64  `json:"cpu_milli"`
+		MemMi       *int64  `json:"mem_mi"`
+		StorageGi   *int64  `json:"storage_gi"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	displayName, email := target.DisplayName, target.Email
+	if req.DisplayName != nil {
+		displayName = *req.DisplayName
+	}
+	if req.Email != nil {
+		email = *req.Email
+	}
+	if target.OAuthSub != "" {
+		if displayName != target.DisplayName || email != target.Email ||
+			(req.Phone != nil && strings.TrimSpace(*req.Phone) != target.Phone) || req.Password != "" {
+			writeError(w, http.StatusBadRequest, "头歌 OAuth 用户的显示名称、邮箱、手机号由头歌同步，且不支持设置密码")
+			return
+		}
 	}
 	isAdmin := target.IsPlatformAdmin
 	role := strings.TrimSpace(req.Role)
@@ -153,7 +169,11 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request, u *mod
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if err := s.db.ReserveUpdateUser(r.Context(), id, req.DisplayName, req.Email, isAdmin, disabled, req.Password, cpu, mem, storage); err != nil {
+	phone := target.Phone
+	if req.Phone != nil {
+		phone = strings.TrimSpace(*req.Phone)
+	}
+	if err := s.db.ReserveUpdateUser(r.Context(), id, displayName, email, phone, isAdmin, disabled, req.Password, cpu, mem, storage); err != nil {
 		var qe *db.QuotaError
 		if errors.As(err, &qe) {
 			writeError(w, http.StatusBadRequest, qe.Message)

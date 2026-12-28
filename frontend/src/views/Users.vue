@@ -12,12 +12,15 @@
       <el-table :data="pagedUsers" v-loading="loading">
         <el-table-column label="用户" min-width="180">
           <template #default="{ row }">
-            <div style="font-weight: 600">{{ row.display_name || row.username }}</div>
+            <div style="font-weight: 600">{{ row.display_name || row.username }} <el-tag v-if="row.oauth_sub" size="small" type="success" style="margin-left: 4px">头歌</el-tag></div>
             <div class="small muted mono">{{ row.username }}</div>
           </template>
         </el-table-column>
         <el-table-column prop="email" label="邮箱" min-width="160">
           <template #default="{ row }">{{ row.email || '-' }}</template>
+        </el-table-column>
+        <el-table-column prop="phone" label="手机号" min-width="130">
+          <template #default="{ row }">{{ row.phone || '-' }}</template>
         </el-table-column>
         <el-table-column label="角色" width="120">
           <template #default="{ row }">

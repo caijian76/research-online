@@ -44,8 +44,15 @@
             登录
           </el-button>
         </el-form>
-        <div class="login-tip">
-          初始平台管理员账号由部署时配置(默认 admin)。若忘记密码，请联系平台管理员重置。
+        <div v-if="oauthProviders.length" class="oauth-section">
+          <div class="oauth-divider"><span>其他方式登录</span></div>
+          <div class="oauth-list">
+            <button v-for="p in oauthProviders" :key="p.id" type="button" class="oauth-btn"
+              :disabled="oauthLoading" @click="startOAuth(p)">
+              <img v-if="p.icon" :src="p.icon" :alt="p.name" class="oauth-icon" />
+              <span>使用{{ p.name }}登录</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -53,20 +60,28 @@
 </template>
 
 <script setup>
-import { reactive, ref, watch } from 'vue'
+import { onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuth } from '@/stores/auth'
+import api from '@/api'
 
 const auth = useAuth()
 const router = useRouter()
 const route = useRoute()
 const loading = ref(false)
+const oauthLoading = ref(false)
+const oauthProviders = ref([])
 const error = ref('')
 const expired = route.query.expired === '1'
 const form = reactive({ username: '', password: '' })
 
 watch(() => [form.username, form.password], () => { error.value = '' })
+
+function safeRedirect(target) {
+  const raw = typeof target === 'string' ? target.trim() : ''
+  return raw.startsWith('/') && !raw.startsWith('//') && !raw.includes('\\') ? raw : '/'
+}
 
 function loginErrorMessage(e) {
   const status = e?.status
@@ -86,11 +101,51 @@ async function submit() {
   try {
     await auth.login(form.username.trim(), form.password, { silent: true })
     ElMessage.success('登录成功')
-    router.replace(route.query.redirect || '/')
+    router.replace(safeRedirect(route.query.redirect))
   } catch (e) {
     error.value = loginErrorMessage(e)
   } finally {
     loading.value = false
   }
 }
+
+function startOAuth(provider) {
+  oauthLoading.value = true
+  error.value = ''
+  const sep = provider.start_url.includes('?') ? '&' : '?'
+  window.location.href = provider.start_url + sep + 'redirect=' + encodeURIComponent(safeRedirect(route.query.redirect))
+}
+
+async function completeOAuth() {
+  oauthLoading.value = true
+  error.value = ''
+  try {
+    const data = await api.post('/auth/oauth/exchange', {}, { silent: true })
+    auth.setSession(data.token, data.user)
+    ElMessage.success('登录成功')
+    router.replace(safeRedirect(route.query.redirect))
+  } catch (e) {
+    error.value = loginErrorMessage(e)
+    router.replace({ path: '/login', query: { oauth_error: error.value } })
+  } finally {
+    oauthLoading.value = false
+  }
+}
+
+onMounted(async () => {
+  if (route.query.oauth_error) {
+    error.value = String(route.query.oauth_error)
+    return
+  }
+  if (route.query.oauth_callback === '1') {
+    await completeOAuth()
+    return
+  }
+  try {
+    const data = await api.get('/auth/oauth/providers', { silent: true })
+    oauthProviders.value = Array.isArray(data?.providers) ? data.providers : []
+  } catch {
+    oauthProviders.value = []
+  }
+})
 </script>

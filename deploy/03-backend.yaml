@@ -22,7 +22,7 @@ spec:
       containers:
         - name: server
           # GHCR 发版镜像（由 tag 触发的 release-image 工作流构建）
-          image: ghcr.io/caijian76/research-online:1.0.0
+          image: ghcr.io/caijian76/research-online:1.0.1
           imagePullPolicy: IfNotPresent
           envFrom:
             - configMapRef:
@@ -48,6 +48,11 @@ spec:
                 secretKeyRef:
                   name: research-platform-secrets
                   key: ADMIN_PASSWORD
+            - name: OAUTH_EDUCODER_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: research-platform-secrets
+                  key: OAUTH_EDUCODER_CLIENT_SECRET
             - name: DATABASE_URL
               value: "postgres://research:$(POSTGRES_PASSWORD)@postgres.research-system.svc:5432/research?sslmode=disable"
             - name: WEB_DIR

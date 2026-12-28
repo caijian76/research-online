@@ -717,7 +717,7 @@ func (d *DB) DeleteEnvPortReserved(ctx context.Context, envID, id int64) error {
 }
 
 // UpdateUserAndRolesReserved 锁定用户涉及的团队后同步平台角色变更，防并发降级导致团队无管理员。
-func (d *DB) ReserveCreateUser(ctx context.Context, username, password, displayName, email string, isAdmin bool, cpu, mem, storage int64) (*models.User, error) {
+func (d *DB) ReserveCreateUser(ctx context.Context, username, password, displayName, email, phone, oauthSub string, isAdmin bool, cpu, mem, storage int64) (*models.User, error) {
 	if cpu < 0 || mem < 0 || storage < 0 {
 		return nil, quotaErr("资源配额不能为负数")
 	}
@@ -742,9 +742,9 @@ func (d *DB) ReserveCreateUser(ctx context.Context, username, password, displayN
 		return nil, quotaErr("用户配额总量将超出平台总资源上限")
 	}
 	var id int64
-	if err := tx.QueryRow(ctx, `INSERT INTO users (username,password_hash,display_name,email,is_platform_admin,cpu_milli,mem_mi,storage_gi)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-		username, string(hash), displayName, email, isAdmin, cpu, mem, storage).Scan(&id); err != nil {
+	if err := tx.QueryRow(ctx, `INSERT INTO users (username,password_hash,display_name,email,phone,oauth_sub,is_platform_admin,cpu_milli,mem_mi,storage_gi)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+		username, string(hash), displayName, email, phone, oauthSub, isAdmin, cpu, mem, storage).Scan(&id); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -753,7 +753,7 @@ func (d *DB) ReserveCreateUser(ctx context.Context, username, password, displayN
 	return d.GetUserByID(ctx, id)
 }
 
-func (d *DB) ReserveUpdateUser(ctx context.Context, id int64, displayName, email string, isAdmin, disabled bool, password string, cpu, mem, storage int64) error {
+func (d *DB) ReserveUpdateUser(ctx context.Context, id int64, displayName, email, phone string, isAdmin, disabled bool, password string, cpu, mem, storage int64) error {
 	if cpu < 0 || mem < 0 || storage < 0 {
 		return quotaErr("资源配额不能为负数")
 	}
@@ -807,10 +807,46 @@ func (d *DB) ReserveUpdateUser(ctx context.Context, id int64, displayName, email
 		return quotaErr("用户配额总量将超出平台总资源上限")
 	}
 	if _, err := tx.Exec(ctx, `UPDATE users SET
-		display_name=$2, email=$3, is_platform_admin=$4, disabled=$5,
-		cpu_milli=$6, mem_mi=$7, storage_gi=$8,
-		password_hash=COALESCE($9, password_hash) WHERE id=$1`,
-		id, displayName, email, isAdmin, disabled, cpu, mem, storage, pw); err != nil {
+		display_name=$2, email=$3, phone=$4, is_platform_admin=$5, disabled=$6,
+		cpu_milli=$7, mem_mi=$8, storage_gi=$9,
+		password_hash=COALESCE($10, password_hash) WHERE id=$1`,
+		id, displayName, email, phone, isAdmin, disabled, cpu, mem, storage, pw); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// UpdateOAuthProfile 在 OAuth 登录成功后同步外部资料，不触碰角色、配额、密码与禁用状态。
+func (d *DB) UpdateOAuthProfile(ctx context.Context, id int64, displayName, email, phone, oauthSub string) error {
+	_, err := d.pool.Exec(ctx, `UPDATE users SET
+		display_name=CASE WHEN $2<>'' THEN $2 ELSE display_name END,
+		email=CASE WHEN $3<>'' THEN $3 ELSE email END,
+		phone=CASE WHEN $4<>'' THEN $4 ELSE phone END,
+		oauth_sub=CASE WHEN $5<>'' THEN $5 ELSE oauth_sub END
+		WHERE id=$1`, id, displayName, email, phone, oauthSub)
+	return err
+}
+
+// RenameOAuthUser 把按 sub 自动生成的占位用户名（edu_<sub>）更正为头歌 login，并同步资料。
+func (d *DB) RenameOAuthUser(ctx context.Context, id int64, username, displayName, email, phone, oauthSub string) error {
+	tx, err := d.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var exists int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM users WHERE username=$1 AND id<>$2`, username, id).Scan(&exists); err != nil {
+		return err
+	}
+	if exists > 0 {
+		return conflictErr("用户名已被占用")
+	}
+	if _, err := tx.Exec(ctx, `UPDATE users SET username=$2,
+		display_name=CASE WHEN $3<>'' THEN $3 ELSE display_name END,
+		email=CASE WHEN $4<>'' THEN $4 ELSE email END,
+		phone=CASE WHEN $5<>'' THEN $5 ELSE phone END,
+		oauth_sub=CASE WHEN $6<>'' THEN $6 ELSE oauth_sub END
+		WHERE id=$1`, id, username, displayName, email, phone, oauthSub); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

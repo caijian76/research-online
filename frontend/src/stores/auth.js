@@ -21,6 +21,12 @@ export const useAuth = defineStore('auth', {
       await this.fetchMe()
       return data.user
     },
+    setSession(token, user) {
+      this.token = token
+      this.user = user
+      localStorage.setItem('rp_token', token)
+      localStorage.setItem('rp_user', JSON.stringify(user))
+    },
     async fetchMe() {
       const data = await api.get('/me')
       this.user = data.user

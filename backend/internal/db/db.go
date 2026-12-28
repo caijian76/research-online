@@ -55,6 +55,8 @@ CREATE TABLE IF NOT EXISTS users (
 	password_hash TEXT NOT NULL,
 	display_name TEXT NOT NULL DEFAULT '',
 	email TEXT NOT NULL DEFAULT '',
+	phone TEXT NOT NULL DEFAULT '',
+	oauth_sub TEXT NOT NULL DEFAULT '',
 	is_platform_admin BOOLEAN NOT NULL DEFAULT FALSE,
 	cpu_milli BIGINT NOT NULL DEFAULT 0,
 	mem_mi BIGINT NOT NULL DEFAULT 0,
@@ -448,6 +450,8 @@ func (d *DB) Migrate(ctx context.Context) error {
 		`ALTER TABLE environments DROP COLUMN IF EXISTS unit_id`,
 		`DROP TABLE IF EXISTS memberships`,
 		`DROP TABLE IF EXISTS units`,
+		`ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE users ADD COLUMN IF NOT EXISTS oauth_sub TEXT NOT NULL DEFAULT ''`,
 	}
 	for _, q := range migrations {
 		if _, err := d.pool.Exec(ctx, q); err != nil {
@@ -558,7 +562,7 @@ func (d *DB) Seed(ctx context.Context, adminUser, adminPass string) error {
 
 // ---------- users ----------
 
-const userCols = `u.id,u.username,u.password_hash,u.display_name,u.email,u.is_platform_admin,u.cpu_milli,u.mem_mi,u.storage_gi,u.disabled,u.created_at,
+const userCols = `u.id,u.username,u.password_hash,u.display_name,u.email,u.phone,u.oauth_sub,u.is_platform_admin,u.cpu_milli,u.mem_mi,u.storage_gi,u.disabled,u.created_at,
 	COALESCE((SELECT sum(e.cpu_milli) FROM environments e WHERE e.user_id=u.id AND e.desired_state='running'),0),
 	COALESCE((SELECT sum(e.mem_mi) FROM environments e WHERE e.user_id=u.id AND e.desired_state='running'),0),
 	COALESCE((SELECT sum(e.storage_gi) FROM environments e WHERE e.user_id=u.id),0)+COALESCE((SELECT sum(s.size_gi) FROM shared_storages s WHERE s.user_id=u.id AND s.scope='personal'),0),
@@ -566,7 +570,7 @@ const userCols = `u.id,u.username,u.password_hash,u.display_name,u.email,u.is_pl
 
 func scanUser(row pgx.Row) (*models.User, error) {
 	var u models.User
-	err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.DisplayName, &u.Email, &u.IsPlatformAdmin, &u.CPUMilli, &u.MemMi, &u.StorageGi, &u.Disabled, &u.CreatedAt, &u.UsedCPUMilli, &u.UsedMemMi, &u.UsedStorageGi, &u.EnvCount)
+	err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.DisplayName, &u.Email, &u.Phone, &u.OAuthSub, &u.IsPlatformAdmin, &u.CPUMilli, &u.MemMi, &u.StorageGi, &u.Disabled, &u.CreatedAt, &u.UsedCPUMilli, &u.UsedMemMi, &u.UsedStorageGi, &u.EnvCount)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -578,6 +582,13 @@ func scanUser(row pgx.Row) (*models.User, error) {
 
 func (d *DB) GetUserByUsername(ctx context.Context, username string) (*models.User, error) {
 	return scanUser(d.pool.QueryRow(ctx, `SELECT `+userCols+` FROM users u WHERE u.username=$1`, username))
+}
+
+func (d *DB) GetUserByOAuthSub(ctx context.Context, sub string) (*models.User, error) {
+	if strings.TrimSpace(sub) == "" {
+		return nil, ErrNotFound
+	}
+	return scanUser(d.pool.QueryRow(ctx, `SELECT `+userCols+` FROM users u WHERE u.oauth_sub=$1 ORDER BY u.id LIMIT 1`, sub))
 }
 
 func (d *DB) GetUserByID(ctx context.Context, id int64) (*models.User, error) {

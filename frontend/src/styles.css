@@ -106,7 +106,20 @@ a { color: var(--rp-primary); text-decoration: none; }
 .login-card { width: 100%; max-width: 380px; }
 .login-card h2 { margin: 0 0 6px; font-size: 24px; }
 .login-card .sub { color: #6b7280; font-size: 13px; margin-bottom: 26px; }
-.login-tip { font-size: 12px; color: #9ca3af; margin-top: 18px; line-height: 1.6; }
+.oauth-section { margin-top: 22px; }
+.oauth-divider { position: relative; text-align: center; margin-bottom: 16px; }
+.oauth-divider::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid #e5e7eb; }
+.oauth-divider span { position: relative; background: #f8fafc; padding: 0 12px; color: #9ca3af; font-size: 12px; }
+.oauth-list { display: flex; flex-direction: column; gap: 10px; }
+.oauth-btn {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  width: 100%; height: 44px; border: 1px solid #e5e7eb; border-radius: 8px;
+  background: #fff; color: #374151; font-size: 14px; cursor: pointer;
+  transition: border-color .15s, background .15s;
+}
+.oauth-btn:hover:not(:disabled) { border-color: #cbd5e1; background: #f1f5f9; }
+.oauth-btn:disabled { opacity: .6; cursor: not-allowed; }
+.oauth-icon { width: 26px; height: 21px; object-fit: contain; border-radius: 4px; }
 
 @media (max-width: 900px) {
   .login-wrap { grid-template-columns: 1fr; }
