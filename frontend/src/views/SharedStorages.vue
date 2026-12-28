@@ -14,7 +14,6 @@
       </div>
     </div>
 
-    <template>
       <div class="quota-card">
         <div class="quota-main">
           <span class="quota-label">个人存储配额</span>
@@ -85,7 +84,6 @@
         <ListPager v-model:page="publicStoragesPage" v-model:size="publicStoragesPageSize" :total="publicStoragesTotal" />
         <el-empty v-if="!loading && !publicStorages.length" description="暂无公共共享存储" />
       </div>
-    </template>
 
     <el-dialog v-model="editDialog" title="编辑共享存储" width="480px" destroy-on-close>
       <el-form v-if="editRow" :model="editForm" label-width="100px">

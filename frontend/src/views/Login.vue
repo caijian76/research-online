@@ -14,10 +14,11 @@
         平台区分系统管理员与研发人员两级身份，支持个人资源配额与个人模板、自定义镜像能力。
       </p>
       <div class="hero-badges">
-        <span>RootPV 根目录持久化</span>
+        <span>容器内容持久化</span>
         <span>SSH 直连</span>
-        <span>noVNC 桌面</span>
+        <span>图形化桌面</span>
         <span>个人资源配额</span>
+        <span>公共共享存储</span>
         <span>模板化交付</span>
       </div>
     </div>
