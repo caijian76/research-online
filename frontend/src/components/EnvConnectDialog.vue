@@ -56,20 +56,13 @@
             <h4><el-icon><Monitor /></el-icon> 图形桌面 (noVNC)</h4>
             <el-tag size="small" type="success" effect="plain">图形界面</el-tag>
           </div>
-          <p class="small muted">在浏览器中打开图形桌面，或复制下方的直连地址</p>
+          <p class="small muted">在浏览器中打开图形桌面</p>
           <div class="conn-actions">
             <el-button type="primary" :disabled="env.status !== 'running' || !env.vnc?.url" @click="openProxy('vnc', env.vnc?.url)">
               <el-icon><TopRight /></el-icon>&nbsp;打开 noVNC 桌面
             </el-button>
           </div>
-          <div class="code-box">
-            {{ vncDisplayUrl }}
-            <el-button class="copy" size="small" text title="复制含密码的完整地址" @click="copy(env.vnc?.url)">
-              <el-icon><CopyDocument /></el-icon>
-            </el-button>
-          </div>
           <div class="kv">
-            <span class="muted">方式</span><span class="mono">平台内部转发</span>
             <span class="muted">密码</span>
             <span>
               <span class="mono">{{ showVnc ? env.vnc?.password : '••••••••' }}</span>
@@ -84,20 +77,13 @@
             <h4><el-icon><Document /></el-icon> Coder Server</h4>
             <el-tag size="small" type="success" effect="plain">代码环境</el-tag>
           </div>
-          <p class="small muted">在浏览器打开 Coder Server，或复制下方带令牌的直连地址</p>
+          <p class="small muted">在浏览器打开 Coder Server</p>
           <div class="conn-actions">
             <el-button type="primary" :disabled="env.status !== 'running' || !env.coder?.url" @click="openProxy('coder', env.coder?.url)">
               <el-icon><TopRight /></el-icon>&nbsp;打开 Coder Server
             </el-button>
           </div>
-          <div class="code-box">
-            {{ env.coder?.url || '-' }}
-            <el-button class="copy" size="small" text title="复制完整地址" @click="copy(env.coder?.url)">
-              <el-icon><CopyDocument /></el-icon>
-            </el-button>
-          </div>
           <div class="kv">
-            <span class="muted">方式</span><span class="mono">平台内部转发</span>
             <span class="muted">密码</span>
             <span>
               <span class="mono">{{ showCoder ? env.coder?.password : '••••••••' }}</span>
@@ -112,20 +98,13 @@
             <h4><el-icon><Document /></el-icon> Jupyter</h4>
             <el-tag size="small" type="success" effect="plain">笔记本</el-tag>
           </div>
-          <p class="small muted">在浏览器打开 Jupyter，或复制下方带 token 的直连地址</p>
+          <p class="small muted">在浏览器打开 Jupyter</p>
           <div class="conn-actions">
             <el-button type="primary" :disabled="env.status !== 'running' || !env.jupyter?.url" @click="openProxy('jupyter', env.jupyter?.url)">
               <el-icon><TopRight /></el-icon>&nbsp;打开 Jupyter
             </el-button>
           </div>
-          <div class="code-box">
-            {{ env.jupyter?.url || '-' }}
-            <el-button class="copy" size="small" text title="复制完整地址" @click="copy(env.jupyter?.url)">
-              <el-icon><CopyDocument /></el-icon>
-            </el-button>
-          </div>
           <div class="kv">
-            <span class="muted">方式</span><span class="mono">平台内部转发</span>
             <span class="muted">密码</span>
             <span>
               <span class="mono">{{ showJupyter ? env.jupyter?.password : '••••••••' }}</span>
@@ -138,7 +117,7 @@
 
       <div class="meta">
         <span>环境 ID：{{ env.id }}</span>
-        <span>RootPV：{{ env.rootpv ? '持久化根文件系统' : '临时' }}</span>
+        <span>模式：{{ env.rootpv ? '持久化根文件系统' : '临时' }}</span>
         <span>规格：{{ cpuCores(env.cpu_milli) }} 核 / {{ memGiB(env.mem_mi) }} GiB / {{ gi(env.storage_gi) }} GiB</span>
         <span>创建于 {{ fmtTime(env.created_at) }}</span>
       </div>
@@ -164,23 +143,10 @@ const showVnc = ref(false)
 const showCoder = ref(false)
 const showJupyter = ref(false)
 
-// 面板数：SSH 恒定存在，其余三项按开关显示。只有 1 个面板时用单列铺满，
-// 否则统一两列，避免同样开 2 个服务却因图形桌面开关导致一排 1 个 / 一排 2 个。
+// 面板数：SSH 恒定存在，其余三项按开关显示。只有 1 个面板时保持与其他卡片相同尺寸并居中。
 const visiblePanelCount = computed(() => {
   if (!env.value) return 1
   return 1 + (env.value.graphical ? 1 : 0) + (env.value.coder_enabled ? 1 : 0) + (env.value.jupyter_enabled ? 1 : 0)
-})
-
-const vncDisplayUrl = computed(() => {
-  const url = env.value?.vnc?.url
-  if (!url) return '-'
-  try {
-    const u = new URL(url)
-    u.search = ''
-    return u.toString()
-  } catch {
-    return url.split('?')[0]
-  }
 })
 
 async function load(silent = false) {
@@ -253,7 +219,8 @@ defineExpose({ reload: load })
 <style scoped>
 .head { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 14px; }
 .conn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: stretch; }
-.conn-grid.single { grid-template-columns: 1fr; }
+.conn-grid.single { grid-template-columns: 1fr 1fr; }
+.conn-grid.single > .panel { grid-column: 1 / -1; width: 100%; max-width: calc(50% - 8px); justify-self: center; }
 .inner { margin-bottom: 0; padding: 18px; display: flex; flex-direction: column; }
 .conn-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .inner h4 { margin: 0; display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; }
