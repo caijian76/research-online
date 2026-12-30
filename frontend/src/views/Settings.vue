@@ -16,35 +16,27 @@
       </el-alert>
       <el-form class="settings-form" :model="form" label-width="170px" label-position="left">
         <div class="capacity-row">
-          <div class="capacity-field">
-            <div class="field-label">CPU 总上限</div>
-            <div class="field-control">
-              <el-input-number :model-value="computedCpuCores" :precision="2" :controls="false" disabled />
-              <span class="unit">核</span>
-            </div>
+          <div class="field-label">CPU 总上限</div>
+          <div class="field-control">
+            <el-input-number :model-value="computedCpuCores" :precision="2" :controls="false" disabled />
+            <span class="unit">核</span>
           </div>
-          <div class="capacity-field capacity-slider">
-            <div class="field-label">CPU 超分率</div>
-            <div class="slider-control">
-              <el-slider v-model="form.cpu_overcommit_ratio" :min="1" :max="5" :step="0.1" :precision="1" />
-              <el-input-number v-model="form.cpu_overcommit_ratio" :min="1" :max="5" :step="0.1" :precision="1" size="small" controls-position="right" style="width: 96px" />
-            </div>
+          <div class="field-label field-label-slider">CPU 超分率</div>
+          <div class="slider-control">
+            <el-slider v-model="form.cpu_overcommit_ratio" :min="1" :max="5" :step="0.1" :precision="1" />
+            <el-input-number v-model="form.cpu_overcommit_ratio" :min="1" :max="5" :step="0.1" :precision="1" size="small" controls-position="right" style="width: 96px" />
           </div>
         </div>
         <div class="capacity-row">
-          <div class="capacity-field">
-            <div class="field-label">内存总上限</div>
-            <div class="field-control">
-              <el-input-number :model-value="computedMemGib" :precision="1" :controls="false" disabled />
-              <span class="unit">GiB</span>
-            </div>
+          <div class="field-label">内存总上限</div>
+          <div class="field-control">
+            <el-input-number :model-value="computedMemGib" :precision="1" :controls="false" disabled />
+            <span class="unit">GiB</span>
           </div>
-          <div class="capacity-field capacity-slider">
-            <div class="field-label">内存超分率</div>
-            <div class="slider-control">
-              <el-slider v-model="form.mem_overcommit_ratio" :min="1" :max="5" :step="0.1" :precision="1" />
-              <el-input-number v-model="form.mem_overcommit_ratio" :min="1" :max="5" :step="0.1" :precision="1" size="small" controls-position="right" style="width: 96px" />
-            </div>
+          <div class="field-label field-label-slider">内存超分率</div>
+          <div class="slider-control">
+            <el-slider v-model="form.mem_overcommit_ratio" :min="1" :max="5" :step="0.1" :precision="1" />
+            <el-input-number v-model="form.mem_overcommit_ratio" :min="1" :max="5" :step="0.1" :precision="1" size="small" controls-position="right" style="width: 96px" />
           </div>
         </div>
         <div class="small muted capacity-formula">
@@ -182,13 +174,12 @@ onBeforeUnmount(() => offEvents())
   visibility: visible;
   color: var(--el-color-danger);
 }
-.capacity-row { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
-.capacity-field { flex: 1; min-width: 210px; }
-.capacity-field.capacity-slider { flex: 1.4; }
-.field-label { font-size: 14px; color: var(--el-text-color-regular); margin-bottom: 8px; font-weight: 500; }
+.capacity-row { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+.field-label { font-size: 14px; color: var(--el-text-color-regular); font-weight: 500; white-space: nowrap; }
+.field-label-slider { margin-left: 16px; }
 .field-control { display: flex; align-items: center; }
 .field-control :deep(.el-input-number) { width: 180px; flex: 0 0 180px; }
-.slider-control { display: flex; align-items: center; gap: 12px; width: 100%; }
+.slider-control { display: flex; align-items: center; gap: 12px; }
 .slider-control :deep(.el-slider) { flex: none; width: 150px; min-width: 0; }
 .capacity-formula { margin: 0 0 18px; line-height: 1.6; }
 .storage-class-list { display: flex; flex-direction: column; gap: 6px; width: 100%; }
