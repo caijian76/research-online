@@ -134,6 +134,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/admin/templates/{id}", s.withAdmin(s.handleDeleteTemplate))
 	mux.HandleFunc("GET /api/admin/environments", s.withAdmin(s.handleAdminListEnvironments))
 	mux.HandleFunc("GET /api/admin/audit-logs", s.withAdmin(s.handleListAuditLogs))
+	mux.HandleFunc("GET /api/admin/custom-images", s.withAdmin(s.handleAdminListCustomImages))
 	mux.HandleFunc("DELETE /api/admin/audit-logs", s.withAdmin(s.handleDeleteAuditLogs))
 	mux.HandleFunc("GET /api/help/docs", s.withAuth(s.handleListHelpDocs))
 	mux.HandleFunc("GET /api/help/docs/{slug}", s.withAuth(s.handleGetHelpDoc))

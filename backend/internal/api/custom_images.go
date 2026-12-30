@@ -28,12 +28,22 @@ func validImageTag(tag string) string {
 }
 
 func (s *Server) canAccessCustomImage(u *models.User, img *models.CustomImage) bool {
-	return img.CreatedBy == u.ID
+	return u.IsPlatformAdmin || img.CreatedBy == u.ID
 }
 
 func (s *Server) handleListCustomImages(w http.ResponseWriter, r *http.Request, u *models.User) {
 	status := strings.TrimSpace(r.URL.Query().Get("status"))
 	list, err := s.db.ListCustomImages(r.Context(), false, u.ID, status)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleAdminListCustomImages(w http.ResponseWriter, r *http.Request, u *models.User) {
+	status := strings.TrimSpace(r.URL.Query().Get("status"))
+	list, err := s.db.ListCustomImages(r.Context(), true, 0, status)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

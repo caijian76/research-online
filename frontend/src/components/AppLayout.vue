@@ -50,7 +50,10 @@
             <el-icon><User /></el-icon><span>用户管理</span>
           </el-menu-item>
           <el-menu-item index="/templates">
-            <el-icon><Box /></el-icon><span>容器模板</span>
+            <el-icon><Box /></el-icon><span>容器模板管理</span>
+          </el-menu-item>
+          <el-menu-item index="/admin/images">
+            <el-icon><Box /></el-icon><span>自定义镜像管理</span>
           </el-menu-item>
           <el-menu-item index="/settings">
             <el-icon><Setting /></el-icon><span>平台设置</span>
@@ -229,9 +232,10 @@ const titles = {
   storages: '共享存储',
   'public-storages': '公共共享存储',
   users: '用户管理',
-  templates: '容器模板',
+  templates: '容器模板管理',
   'personal-templates': '我的模板',
   images: '自定义镜像',
+  'admin-images': '自定义镜像管理',
   settings: '平台设置',
   'audit-logs': '审计日志',
   'help-admin': '帮助文档管理',

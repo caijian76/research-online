@@ -17,6 +17,7 @@ const routes = [
       { path: 'public-storages', name: 'public-storages', component: () => import('@/views/PublicStorages.vue'), meta: { admin: true } },
       { path: 'users', name: 'users', component: () => import('@/views/Users.vue'), meta: { admin: true } },
       { path: 'templates', name: 'templates', component: () => import('@/views/Templates.vue'), meta: { admin: true } },
+      { path: 'admin/images', name: 'admin-images', component: () => import('@/views/AdminCustomImages.vue'), meta: { admin: true } },
       { path: 'personal-templates', name: 'personal-templates', component: () => import('@/views/PersonalTemplates.vue') },
       { path: 'images', name: 'images', component: () => import('@/views/CustomImages.vue') },
       { path: 'settings', name: 'settings', component: () => import('@/views/Settings.vue'), meta: { admin: true } },
