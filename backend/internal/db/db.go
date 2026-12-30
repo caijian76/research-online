@@ -336,6 +336,7 @@ CREATE TABLE IF NOT EXISTS resource_requests (
 	cpu_milli BIGINT NOT NULL DEFAULT 0,
 	mem_mi BIGINT NOT NULL DEFAULT 0,
 	storage_gi BIGINT NOT NULL DEFAULT 0,
+	gpu_gib BIGINT NOT NULL DEFAULT 0,
 	reason TEXT NOT NULL DEFAULT '',
 	status TEXT NOT NULL DEFAULT 'pending',
 	reviewed_by BIGINT NOT NULL DEFAULT 0,
@@ -353,6 +354,7 @@ func (d *DB) Migrate(ctx context.Context) error {
 		return err
 	}
 	migrations := []string{
+		`ALTER TABLE resource_requests ADD COLUMN IF NOT EXISTS gpu_gib BIGINT NOT NULL DEFAULT 0`,
 		`ALTER TABLE templates ADD COLUMN IF NOT EXISTS ephemeral BOOLEAN NOT NULL DEFAULT FALSE`,
 		`UPDATE templates SET ephemeral=TRUE WHERE rootpv=FALSE`,
 		`ALTER TABLE templates ADD COLUMN IF NOT EXISTS coder_port INT NOT NULL DEFAULT 6063`,

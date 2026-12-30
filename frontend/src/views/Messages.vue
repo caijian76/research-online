@@ -44,18 +44,22 @@
           <h3 style="margin:0 0 14px">提交资源申请（从现有资源增加额度）</h3>
           <el-form :model="reqForm" label-width="110px" label-position="left" style="max-width: 620px">
             <el-form-item label="CPU（核）">
-              <el-input-number v-model="reqForm.cpu" :min="0" :max="1000" :step="1" />
+              <el-input-number v-model="reqForm.cpu" :min="0" :max="32" :step="1" />
             </el-form-item>
             <el-form-item label="内存（GiB）">
-              <el-input-number v-model="reqForm.mem" :min="0" :max="10000" :step="1" />
+              <el-input-number v-model="reqForm.mem" :min="0" :max="64" :step="1" />
             </el-form-item>
             <el-form-item label="存储（GiB）">
-              <el-input-number v-model="reqForm.storage" :min="0" :max="100000" :step="10" />
+              <el-input-number v-model="reqForm.storage" :min="0" :max="200" :step="10" />
+            </el-form-item>
+            <el-form-item label="GPU（GiB）">
+              <el-input-number v-model="reqForm.gpu" :min="0" :max="32" :step="1" />
             </el-form-item>
             <el-form-item label="申请说明" required>
               <el-input v-model="reqForm.reason" type="textarea" :rows="3" maxlength="1000" show-word-limit
                 placeholder="请说明用途与预计使用周期" />
             </el-form-item>
+            <div class="request-reminder">管理员会根据实际资源情况，批准或拒绝您的申请，分配的资源以管理员实际分配为准。</div>
             <el-form-item>
               <el-button type="primary" :loading="submittingReq" @click="submitRequest">提交申请</el-button>
             </el-form-item>
@@ -78,7 +82,7 @@
             </el-table-column>
             <el-table-column label="申请资源" min-width="180">
               <template #default="{ row }">
-                CPU {{ cpuCores(row.cpu_milli) }} 核 / 内存 {{ memGiB(row.mem_mi) }} GiB / 存储 {{ gi(row.storage_gi) }} GiB
+                CPU {{ cpuCores(row.cpu_milli) }} 核 / 内存 {{ memGiB(row.mem_mi) }} GiB / 存储 {{ gi(row.storage_gi) }} GiB / GPU {{ gi(row.gpu_gib) }} GiB
               </template>
             </el-table-column>
             <el-table-column prop="reason" label="说明" min-width="180" show-overflow-tooltip />
@@ -169,7 +173,7 @@
     <el-dialog v-model="reviewOpen" :title="reviewStatus === 'approved' ? '通过资源申请' : '驳回资源申请'" width="460px">
       <div v-if="reviewTarget" class="review-summary">
         申请 #{{ reviewTarget.id }} · {{ reviewTarget.display_name || reviewTarget.username }}：
-        CPU {{ cpuCores(reviewTarget.cpu_milli) }} 核 / 内存 {{ memGiB(reviewTarget.mem_mi) }} GiB / 存储 {{ gi(reviewTarget.storage_gi) }} GiB
+        CPU {{ cpuCores(reviewTarget.cpu_milli) }} 核 / 内存 {{ memGiB(reviewTarget.mem_mi) }} GiB / 存储 {{ gi(reviewTarget.storage_gi) }} GiB / GPU {{ gi(reviewTarget.gpu_gib) }} GiB
       </div>
       <p class="review-tip">审批结果会通过站内消息通知申请人；配额需管理员在「用户管理」中手动调整，不会自动生效。</p>
       <el-input v-model="reviewNote" type="textarea" :rows="3" maxlength="1000" show-word-limit
@@ -213,7 +217,7 @@ const submittingReq = ref(false)
 const sending = ref(false)
 const submittingReview = ref(false)
 
-const reqForm = ref({ cpu: 0, mem: 0, storage: 0, reason: '' })
+const reqForm = ref({ cpu: 0, mem: 0, storage: 0, gpu: 0, reason: '' })
 const sendForm = ref({ mode: 'all', recipientIds: [], category: 'notice', title: '', content: '', link: '' })
 const reviewOpen = ref(false)
 const reviewTarget = ref(null)
@@ -337,7 +341,7 @@ function goLink(link, m) {
 
 async function submitRequest() {
   if (!reqForm.value.reason.trim()) { ElMessage.warning('请填写申请说明'); return }
-  if (!Number(reqForm.value.cpu || 0) && !Number(reqForm.value.mem || 0) && !Number(reqForm.value.storage || 0)) {
+  if (!Number(reqForm.value.cpu || 0) && !Number(reqForm.value.mem || 0) && !Number(reqForm.value.storage || 0) && !Number(reqForm.value.gpu || 0)) {
     ElMessage.warning('请至少申请一项资源'); return
   }
   submittingReq.value = true
@@ -346,9 +350,10 @@ async function submitRequest() {
       cpu_milli: Math.round(Number(reqForm.value.cpu || 0) * 1000),
       mem_mi: Math.round(Number(reqForm.value.mem || 0) * 1024),
       storage_gi: Number(reqForm.value.storage || 0),
+      gpu_gib: Number(reqForm.value.gpu || 0),
       reason: reqForm.value.reason.trim()
     })
-    reqForm.value = { cpu: 0, mem: 0, storage: 0, reason: '' }
+    reqForm.value = { cpu: 0, mem: 0, storage: 0, gpu: 0, reason: '' }
     await loadRequests(false)
     ElMessage.success('申请已提交，管理员收到后将会通知您审批结果')
   } catch (err) { ElMessage.error(err.message || '提交失败') } finally { submittingReq.value = false }
@@ -447,4 +452,5 @@ onBeforeUnmount(() => { if (offEvent) offEvent() })
 .muted { color: #9ca3af; font-size: 12px; }
 .review-summary { font-size: 13px; color: #374151; margin-bottom: 8px; }
 .review-tip { font-size: 12px; color: #6b7280; margin: 0 0 10px; }
+.request-reminder { margin: -8px 0 16px 110px; font-size: 12px; color: #6b7280; line-height: 1.6; }
 </style>

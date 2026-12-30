@@ -391,6 +391,7 @@ type ResourceRequest struct {
 	CPUMilli       int64      `json:"cpu_milli"`
 	MemMi          int64      `json:"mem_mi"`
 	StorageGi      int64      `json:"storage_gi"`
+	GPUGi          int64      `json:"gpu_gib"`
 	Reason         string     `json:"reason"`
 	Status         string     `json:"status"`
 	ReviewedBy     int64      `json:"reviewed_by"`

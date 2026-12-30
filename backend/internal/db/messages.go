@@ -12,7 +12,7 @@ import (
 
 const messageColumns = `id, batch_id, sender_id, sender_name, recipient_id, category, title, content, link, read_at, created_at`
 const batchColumns = `id, sender_id, sender_name, category, title, content, link, recipient_count, created_at`
-const requestColumns = `r.id, r.user_id, COALESCE(u.username,''), COALESCE(u.display_name,''), r.cpu_milli, r.mem_mi, r.storage_gi, r.reason, r.status, r.reviewed_by, r.reviewed_by_name, r.review_note, r.created_at, r.reviewed_at`
+const requestColumns = `r.id, r.user_id, COALESCE(u.username,''), COALESCE(u.display_name,''), r.cpu_milli, r.mem_mi, r.storage_gi, r.gpu_gib, r.reason, r.status, r.reviewed_by, r.reviewed_by_name, r.review_note, r.created_at, r.reviewed_at`
 
 // ListActiveUserIDs 返回收件人 ID 列表；adminsOnly 为 true 时仅返回启用中的平台管理员。
 func (d *DB) ListActiveUserIDs(ctx context.Context, adminsOnly bool) ([]int64, error) {
@@ -165,9 +165,9 @@ func (d *DB) ListSentBatches(ctx context.Context, senderID int64, limit int) ([]
 // CreateResourceRequest 创建资源申请单。
 func (d *DB) CreateResourceRequest(ctx context.Context, r *models.ResourceRequest) error {
 	return d.pool.QueryRow(ctx, `INSERT INTO resource_requests
-		(user_id, cpu_milli, mem_mi, storage_gi, reason)
-		VALUES ($1,$2,$3,$4,$5) RETURNING id, status, created_at`,
-		r.UserID, r.CPUMilli, r.MemMi, r.StorageGi, r.Reason).
+		(user_id, cpu_milli, mem_mi, storage_gi, gpu_gib, reason)
+		VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, status, created_at`,
+		r.UserID, r.CPUMilli, r.MemMi, r.StorageGi, r.GPUGi, r.Reason).
 		Scan(&r.ID, &r.Status, &r.CreatedAt)
 }
 
@@ -194,7 +194,7 @@ func (d *DB) ListResourceRequests(ctx context.Context, userID int64, status stri
 	for rows.Next() {
 		var r models.ResourceRequest
 		if err := rows.Scan(&r.ID, &r.UserID, &r.Username, &r.DisplayName, &r.CPUMilli,
-			&r.MemMi, &r.StorageGi, &r.Reason, &r.Status, &r.ReviewedBy, &r.ReviewedByName,
+			&r.MemMi, &r.StorageGi, &r.GPUGi, &r.Reason, &r.Status, &r.ReviewedBy, &r.ReviewedByName,
 			&r.ReviewNote, &r.CreatedAt, &r.ReviewedAt); err != nil {
 			return nil, err
 		}
@@ -209,7 +209,7 @@ func (d *DB) GetResourceRequest(ctx context.Context, id int64) (models.ResourceR
 	err := d.pool.QueryRow(ctx, `SELECT `+requestColumns+` FROM resource_requests r
 		LEFT JOIN users u ON u.id = r.user_id WHERE r.id=$1`, id).
 		Scan(&r.ID, &r.UserID, &r.Username, &r.DisplayName, &r.CPUMilli, &r.MemMi,
-			&r.StorageGi, &r.Reason, &r.Status, &r.ReviewedBy, &r.ReviewedByName,
+			&r.StorageGi, &r.GPUGi, &r.Reason, &r.Status, &r.ReviewedBy, &r.ReviewedByName,
 			&r.ReviewNote, &r.CreatedAt, &r.ReviewedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return models.ResourceRequest{}, ErrNotFound

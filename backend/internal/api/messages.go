@@ -222,6 +222,7 @@ func (s *Server) handleCreateResourceRequest(w http.ResponseWriter, r *http.Requ
 		CPUMilli  int64  `json:"cpu_milli"`
 		MemMi     int64  `json:"mem_mi"`
 		StorageGi int64  `json:"storage_gi"`
+		GPUGi     int64  `json:"gpu_gib"`
 		Reason    string `json:"reason"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
@@ -229,12 +230,12 @@ func (s *Server) handleCreateResourceRequest(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	req.Reason = strings.TrimSpace(req.Reason)
-	if req.CPUMilli < 0 || req.MemMi < 0 || req.StorageGi < 0 ||
-		req.CPUMilli > 1000000 || req.MemMi > 10000000 || req.StorageGi > 1000000 {
-		writeError(w, http.StatusBadRequest, "申请资源数值超出允许范围")
+	if req.CPUMilli < 0 || req.MemMi < 0 || req.StorageGi < 0 || req.GPUGi < 0 ||
+		req.CPUMilli > 32*1000 || req.MemMi > 64*1024 || req.StorageGi > 200 || req.GPUGi > 32 {
+		writeError(w, http.StatusBadRequest, "申请资源超出允许范围：CPU 0-32 核、内存 0-64 GiB、存储 0-200 GiB、GPU 0-32 GiB")
 		return
 	}
-	if req.CPUMilli == 0 && req.MemMi == 0 && req.StorageGi == 0 {
+	if req.CPUMilli == 0 && req.MemMi == 0 && req.StorageGi == 0 && req.GPUGi == 0 {
 		writeError(w, http.StatusBadRequest, "请至少申请一项资源")
 		return
 	}
@@ -247,6 +248,7 @@ func (s *Server) handleCreateResourceRequest(w http.ResponseWriter, r *http.Requ
 		CPUMilli:  req.CPUMilli,
 		MemMi:     req.MemMi,
 		StorageGi: req.StorageGi,
+		GPUGi:     req.GPUGi,
 		Reason:    req.Reason,
 	}
 	if err := s.db.CreateResourceRequest(r.Context(), item); err != nil {
@@ -265,8 +267,8 @@ func (s *Server) handleCreateResourceRequest(w http.ResponseWriter, r *http.Requ
 		if applicant == "" {
 			applicant = u.Username
 		}
-		content := fmt.Sprintf("申请人：%s（%s）\n申请资源：CPU %s 核、内存 %s GiB、存储 %d GiB\n申请说明：%s",
-			applicant, u.Username, formatMilliCPU(req.CPUMilli), formatMemGi(req.MemMi), req.StorageGi, req.Reason)
+		content := fmt.Sprintf("申请人：%s（%s）\n申请资源：CPU %s 核、内存 %s GiB、存储 %d GiB、GPU %d GiB\n申请说明：%s",
+			applicant, u.Username, formatMilliCPU(req.CPUMilli), formatMemGi(req.MemMi), req.StorageGi, req.GPUGi, req.Reason)
 		_, _ = s.db.SendMessage(r.Context(), &models.MessageBatch{
 			SenderID:   u.ID,
 			SenderName: applicant,
