@@ -5,7 +5,12 @@
         <h2 class="page-title">用户管理</h2>
         <p class="page-sub">管理平台账号、系统管理员 / 研发人员角色与个人资源配额</p>
       </div>
-      <el-button type="primary" @click="userDialog.openCreate()"><el-icon><Plus /></el-icon>&nbsp;新建用户</el-button>
+      <div class="header-actions">
+        <el-input v-model="keyword" placeholder="搜索用户名 / 显示名 / 邮箱 / 手机号" clearable style="width: 260px">
+          <template #prefix><el-icon><Search /></el-icon></template>
+        </el-input>
+        <el-button type="primary" @click="userDialog.openCreate()"><el-icon><Plus /></el-icon>&nbsp;新建用户</el-button>
+      </div>
     </div>
 
     <div class="panel">
@@ -71,7 +76,7 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '@/api'
 import { onEvent } from '@/ws'
@@ -84,7 +89,16 @@ import UserEditDialog from '@/components/UserEditDialog.vue'
 const auth = useAuth()
 const userDialog = ref(null)
 const users = ref([])
-const { page: usersPage, pageSize: usersPageSize, total: usersTotal, paged: pagedUsers } = usePagination(users)
+const keyword = ref('')
+const filteredUsers = computed(() => {
+  const q = keyword.value.trim().toLowerCase()
+  if (!q) return users.value
+  return users.value.filter((u) =>
+    [u.username, u.display_name, u.email, u.phone].some((v) => String(v || '').toLowerCase().includes(q))
+  )
+})
+const { page: usersPage, pageSize: usersPageSize, total: usersTotal, paged: pagedUsers, resetPage } = usePagination(filteredUsers)
+watch(keyword, () => resetPage())
 const loading = ref(false)
 
 async function load(silent = false) {
@@ -117,3 +131,7 @@ onMounted(() => load())
 const offEvents = onEvent(['users', 'overview'], () => load(true).catch(() => {}))
 onBeforeUnmount(() => offEvents())
 </script>
+
+<style scoped>
+.header-actions { display: flex; align-items: center; gap: 12px; }
+</style>
