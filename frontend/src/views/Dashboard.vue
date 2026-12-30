@@ -151,7 +151,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import api from '@/api'
 import { onEvent } from '@/ws'
@@ -182,6 +182,11 @@ async function load(silent = false) {
   }
 }
 onMounted(load)
+watch(isPlatformView, () => {
+  overview.value = {}
+  envs.value = []
+  load()
+})
 const offEvents = onEvent(['overview', 'environments', 'env', 'users'], () => load(true).catch(() => {}))
 onBeforeUnmount(() => offEvents())
 </script>
