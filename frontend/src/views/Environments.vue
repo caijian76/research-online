@@ -637,6 +637,10 @@ onMounted(async () => {
   offEvents = onEvent(['environments', 'env', 'overview'], refreshFromEvent)
 })
 onBeforeUnmount(() => { if (offEvents) offEvents() })
+watch(mineOnly, () => {
+  envs.value = []
+  load()
+})
 </script>
 
 <style scoped>
