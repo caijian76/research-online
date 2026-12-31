@@ -1,6 +1,11 @@
 package api
 
-import "testing"
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
 
 func TestParseOAuthUserInfo_Educoder(t *testing.T) {
 	body := []byte(`{
@@ -43,5 +48,21 @@ func TestOAuthSafeRedirect(t *testing.T) {
 	}
 	if got := oauthSafeRedirect("/environments?x=1"); got != "/environments?x=1" {
 		t.Fatalf("unexpected safe redirect: %q", got)
+	}
+}
+
+func TestOAuthAutologinToken(t *testing.T) {
+	r := httptest.NewRequest("POST", "/api/auth/oauth/educoder/autologin", strings.NewReader(`{"token":"  body-token  "}`))
+	if got := oauthAutologinToken(r); got != "body-token" {
+		t.Fatalf("unexpected body token: %q", got)
+	}
+	r = httptest.NewRequest("POST", "/api/auth/oauth/educoder/autologin", nil)
+	r.AddCookie(&http.Cookie{Name: "autologin_trustie", Value: "\"cookie-token\""})
+	if got := oauthAutologinToken(r); got != "cookie-token" {
+		t.Fatalf("unexpected cookie token: %q", got)
+	}
+	r = httptest.NewRequest("POST", "/api/auth/oauth/educoder/autologin", strings.NewReader(`{}`))
+	if got := oauthAutologinToken(r); got != "" {
+		t.Fatalf("expected empty token, got %q", got)
 	}
 }

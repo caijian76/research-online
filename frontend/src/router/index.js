@@ -3,6 +3,7 @@ import { useAuth } from '@/stores/auth'
 
 const routes = [
   { path: '/login', component: () => import('@/views/Login.vue'), meta: { public: true } },
+  { path: '/autologin', component: () => import('@/views/AutoLogin.vue'), meta: { public: true } },
   { path: '/help', name: 'help', component: () => import('@/views/HelpDocs.vue') },
   { path: '/webssh/:id', name: 'webssh', component: () => import('@/views/WebSSH.vue') },
   {

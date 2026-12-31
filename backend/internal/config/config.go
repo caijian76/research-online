@@ -43,6 +43,7 @@ type Config struct {
 	OAuthEducoderTokenURL    string
 	OAuthEducoderUserinfoURL string
 	OAuthEducoderRedirectURI string
+	OAuthEducoderSessionUserinfoURL string
 	OAuthEducoderScope       string
 	OAuthEducoderAutoCreate  bool
 }
@@ -125,6 +126,7 @@ func Load() Config {
 		OAuthEducoderTokenURL:     getenv("OAUTH_EDUCODER_TOKEN_URL", "https://data.educoder.net/oauth/token"),
 		OAuthEducoderUserinfoURL:  getenv("OAUTH_EDUCODER_USERINFO_URL", "https://data.educoder.net/oauth2/get_user_info.json"),
 		OAuthEducoderRedirectURI:  getenv("OAUTH_EDUCODER_REDIRECT_URI", ""),
+		OAuthEducoderSessionUserinfoURL: getenv("OAUTH_EDUCODER_SESSION_USERINFO_URL", "https://data.educoder.net/api/users/get_user_info.json"),
 		OAuthEducoderScope:        getenv("OAUTH_EDUCODER_SCOPE", "openid profile email"),
 		OAuthEducoderAutoCreate:   getenvBool("OAUTH_EDUCODER_AUTO_CREATE", true),
 	}

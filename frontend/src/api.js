@@ -20,7 +20,7 @@ api.interceptors.response.use(
       clearProxyCookies(scopes, true)
       localStorage.removeItem('rp_token')
       localStorage.removeItem('rp_user')
-      if (location.pathname !== '/login') location.href = '/login?expired=1'
+      if (location.pathname !== '/login' && location.pathname !== '/autologin') location.href = '/login?expired=1'
     } else if (!err.config?.silent) {
       ElMessage.error(msg)
     }

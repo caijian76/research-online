@@ -66,6 +66,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/auth/oauth/providers", s.handleOAuthProviders)
 	mux.HandleFunc("GET /api/auth/oauth/educoder/start", s.handleOAuthEducoderStart)
 	mux.HandleFunc("GET /api/auth/oauth/educoder/callback", s.handleOAuthEducoderCallback)
+	mux.HandleFunc("POST /api/auth/oauth/educoder/autologin", s.handleOAuthEducoderAutologin)
 	mux.HandleFunc("POST /api/auth/oauth/exchange", s.handleOAuthExchange)
 
 	mux.HandleFunc("GET /api/me", s.withAuth(s.handleMe))

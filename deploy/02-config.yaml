@@ -29,6 +29,7 @@ data:
   OAUTH_EDUCODER_AUTH_URL: "https://data.educoder.net/oauth/authorize"
   OAUTH_EDUCODER_TOKEN_URL: "https://data.educoder.net/oauth/token"
   OAUTH_EDUCODER_USERINFO_URL: "https://data.educoder.net/oauth2/get_user_info.json"
+  OAUTH_EDUCODER_SESSION_USERINFO_URL: "https://data.educoder.net/api/users/get_user_info.json"
   OAUTH_EDUCODER_REDIRECT_URI: "https://research.educoder.net/api/auth/oauth/educoder/callback"
   OAUTH_EDUCODER_SCOPE: "openid profile email"
   OAUTH_EDUCODER_AUTO_CREATE: "true"

@@ -510,6 +510,7 @@ Coder / Jupyter 共用此结构。
 | `GET /api/auth/oauth/educoder/start` | 可选 `?redirect=<站内相对路径>` | 302 至头歌授权页，并下发 5 分钟有效的签名 `rp_oauth_state` Cookie |
 | `GET /api/auth/oauth/educoder/callback` | 头歌回调 `?code=...&state=...` | 校验 state、换取 access_token、读取用户信息；首次登录自动创建 0 配额研发人员（需 `OAUTH_EDUCODER_AUTO_CREATE=true`）；302 至 `/login?oauth_callback=1&redirect=...` 并下发 60 秒一次性 `rp_oauth_ticket` Cookie |
 | `POST /api/auth/oauth/exchange` | — | 200 `{token, user: User}`；用一次性 Cookie 换取平台 JWT，401 表示凭据失效 |
+| `POST /api/auth/oauth/educoder/autologin` | 可选 JSON `{token}`，或请求携带 `autologin_trustie` Cookie | 使用 `autologin_trustie` 作为头歌 OAuth 令牌校验身份并直接签发平台 JWT；200 `{token, user: User}`，401/403 表示未启用、凭据无效或账号不可用 |
 
 `/api/events` 的 scope 取值：`environments` / `env` / `ports` / `snapshots` / `storages` / `users` / `templates` / `settings` / `images` / `audit` / `overview` / `help` / `messages`。
 

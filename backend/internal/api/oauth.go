@@ -20,12 +20,13 @@ import (
 )
 
 const (
-	oauthStateCookie  = "rp_oauth_state"
-	oauthTicketCookie = "rp_oauth_ticket"
-	oauthCookiePath   = "/api/auth/oauth"
-	oauthStateTTL     = 5 * time.Minute
-	oauthTicketTTL    = 60 * time.Second
-	oauthIconEducoder = "data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMzMiIGhlaWdodD0iMjYiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PGcgZmlsbD0ibm9uZSIgZmlsbC1ydWxlPSJldmVub2RkIj48cGF0aCBkPSJtMjYuOTQyIDIyLjYxOSAzLjk3NS0xLjc0IDEuMzI1LTkuMTM1Yy0uNjY3LTIuMDA0LTEuMjU2LTMuNDU0LTEuNzY3LTQuMzUtLjUxMS0uODk1LTEuMjQ3LTEuNzY1LTIuMjA4LTIuNjFMNC40MTcgNC4zNS44ODMgMTQuMzU0bDMuNTM0IDYuNTI1IDcuMDY2IDEuMzA1IDE1LjQ1OS40MzVaIiBmaWxsPSIjRkZGIi8+PHBhdGggZD0iTTExLjE0IDBjLTEuMDMuNTA1LTEuODkgMS42OS0xLjcxIDIuNzA1aDEyLjQ4NWM1LjkgMCA5LjY5IDEuNjc2IDEwLjY5IDcuMzc1LjIzLjk0LjM4IDEuOTk4LjM5IDIuOTE4IDAgLjE2OC4wMDUuMzMyIDAgLjUgMCAuMTM1LjAwNS4yNy4wMDUuNDA1QzMzIDIyLjM4IDI3Ljc0IDI2IDIxLjg2NSAyNmMuOTctLjQzOCAxLjc4LTEuNDA2IDEuNzEtMi43MUgxMS4xNGMtNC44OSAwLTkuNTk1LTIuMjY4LTEwLjc4NS03LjU5Mi0uMTk1LS44NzEtLjM1LTEuNzc2LS4zNS0yLjcgMC0uMDk3IDAtLjE4OC4wMDUtLjI4NC0uMDA1LS4yMDctLjAxLS40MS0uMDEtLjYyMUMuMDA1IDMuNjIgNS4yNjUgMCAxMS4xNCAwWm0xNi40MSAxMi40N2gtMS44MnYuMDY4bC0uMDAzLjFjLS4wMzMuODktLjEzIDEuNzgtLjI5MiAyLjY1Ni0uMjU4IDEuNDA4LS43OTYgMy4zODYtMS45MDQgNC44NjZsLS4wMzQuMDQ1LS4wODMuMTA4aDIuMTE1bC4wMjQtLjAyNWMuMDI4LS4wMy40NDItLjU2LjktMS43NjkuMTkyLS41MDMuNDAzLTEuMTc3LjU5LTIuMDI4bDEuNDU2IDMuODAyaDIuMDI2bC0yLjA3LTQuOTVoLTEuMTlsLjAxLS4wNmMuMTI0LS43NzcuMjIyLTEuNjY2LjI3MS0yLjY2NWwuMDA0LS4wNzV2LS4wNzNabS0xMy45OTMgMy44MzRoLTIuMTM0bDEuODIyIDQuMDA5aDIuMzM3bC0yLjAyNS00LjAxWm0xMC43NzYtMi44NjdoLTcuNDJ2MS43NDVoNC43N3YyLjk0Yy0uMDA2LjI0LS4xNjUuNDQ4LS4zNDkuNDU2SDE4Ljc2N3YtLjc5MmgyLjI1MnYtMS42OGgtMy44OHY0LjIwMmg1LjM4MWMuNDg5LS4wMS44ODUtLjQ1Ni44OTgtMS4wMTNWMTUuMmguOTE1di0xLjc2NFptLTExLjk2LTcuNzVoLTEuOTE2bC4wMDMuMTQ0Yy4wODcgNC43MTctLjM3OSA2LjQzLS4zNzkgNi40M2E2LjI4NCA2LjI4NCAwIDAgMS0uMjk3IDEuMTk0SDIuNDc1bC4wMSAxLjcwOGg2LjUxMmwtLjA0OC4wODNjLTEuNTc5IDIuNzE2LTQuMTc4IDUuMDE1LTQuMjMgNS4wNnYuMDAyaDIuNDhsLjA2NS0uMDU3YzIuMTI0LTEuODY1IDMuNjE0LTQuNjcyIDMuNjE0LTQuNjcyLjA4LS4xMzIuMTU5LS4yNzQuMjI4LS40MTZoNC45ODFsLS4wMS0xLjcwOEgxMS43MWwuMDI1LS4wOTljLjgyOC0zLjI4NC42MzktNy42NjguNjM5LTcuNjY4Wm0xMS45NiAwaC03LjQydjEuNzQ1aDQuNzd2Mi45NDVjLS4wMDYuMjQtLjE2NS40NDgtLjM0OS40NTZIMTguNzY3di0uNzk3aDIuMjUydi0xLjY4aC0zLjg4djQuMTk3aDUuMzgxYy40ODktLjAxLjg4NS0uNDUuODk4LTEuMDAzVjcuNDQ3aC45MTV2LTEuNzZabTIuNCAwaC0xLjcyNnYuMjQ1bC4wMDIuMDUyYTcuMzA0IDcuMzA0IDAgMCAxLS43OTUgMy40OTlsLS4wMjMuMDQ1LS4wMy4wNTQtLjA1NCAyLjYuMzc5LS4yNi4wMTYtLjAxYy40NDctLjMwNC45LS45ODkgMS4zNjYtMi4wNDIuMjM2LS41NDIuNDExLTEuMDQyLjQ5Ny0xLjNsLjAwNC0uMDE0aDEuODhsLS4wMS4wNTJjLS4xOC45MzItLjM3NyAxLjY1Mi0uNzQ4IDIuMzcxLS4yNTIuNDgxLS40MjMuNzI2LS41MTIuNzMzaC0uMDA1IDEuNzMxbC4wMTItLjAwOWMuMTU0LS4xMjUuMzEyLS4zNjYuNDc1LS43MjQuMjUxLS41NDIuNzc3LTIuODgzLjg3LTMuMzE3LjA5NC0uNDM1LjAzNS0uNjc1LS4zNDgtLjctLjI1NC0uMDE0LTEuMjgzLS4wMjgtMy4wODgtLjA0M2gtLjA1NWwuMTYyLTEuMjMxWk00LjU1NSA5LjUzbC0uMTQ5IDEuODMgNC4wNC42NDIuMjg4LTEuODE2LTQuMTgtLjY1NlptLjEwOS0zLjM5Ny0uMTQ5IDEuODMgNC4wNC42NDIuMjg4LTEuODIxLTQuMTgtLjY1MVoiIGZpbGw9IiNFMDIwMjAiIGZpbGwtcnVsZT0ibm9uemVybyIvPjwvZz48L3N2Zz4="
+	oauthStateCookie     = "rp_oauth_state"
+	oauthTicketCookie    = "rp_oauth_ticket"
+	oauthAutologinCookie = "autologin_trustie"
+	oauthCookiePath      = "/api/auth/oauth"
+	oauthStateTTL        = 5 * time.Minute
+	oauthTicketTTL       = 60 * time.Second
+	oauthIconEducoder    = "data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMzMiIGhlaWdodD0iMjYiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PGcgZmlsbD0ibm9uZSIgZmlsbC1ydWxlPSJldmVub2RkIj48cGF0aCBkPSJtMjYuOTQyIDIyLjYxOSAzLjk3NS0xLjc0IDEuMzI1LTkuMTM1Yy0uNjY3LTIuMDA0LTEuMjU2LTMuNDU0LTEuNzY3LTQuMzUtLjUxMS0uODk1LTEuMjQ3LTEuNzY1LTIuMjA4LTIuNjFMNC40MTcgNC4zNS44ODMgMTQuMzU0bDMuNTM0IDYuNTI1IDcuMDY2IDEuMzA1IDE1LjQ1OS40MzVaIiBmaWxsPSIjRkZGIi8+PHBhdGggZD0iTTExLjE0IDBjLTEuMDMuNTA1LTEuODkgMS42OS0xLjcxIDIuNzA1aDEyLjQ4NWM1LjkgMCA5LjY5IDEuNjc2IDEwLjY5IDcuMzc1LjIzLjk0LjM4IDEuOTk4LjM5IDIuOTE4IDAgLjE2OC4wMDUuMzMyIDAgLjUgMCAuMTM1LjAwNS4yNy4wMDUuNDA1QzMzIDIyLjM4IDI3Ljc0IDI2IDIxLjg2NSAyNmMuOTctLjQzOCAxLjc4LTEuNDA2IDEuNzEtMi43MUgxMS4xNGMtNC44OSAwLTkuNTk1LTIuMjY4LTEwLjc4NS03LjU5Mi0uMTk1LS44NzEtLjM1LTEuNzc2LS4zNS0yLjcgMC0uMDk3IDAtLjE4OC4wMDUtLjI4NC0uMDA1LS4yMDctLjAxLS40MS0uMDEtLjYyMUMuMDA1IDMuNjIgNS4yNjUgMCAxMS4xNCAwWm0xNi40MSAxMi40N2gtMS44MnYuMDY4bC0uMDAzLjFjLS4wMzMuODktLjEzIDEuNzgtLjI5MiAyLjY1Ni0uMjU4IDEuNDA4LS43OTYgMy4zODYtMS45MDQgNC44NjZsLS4wMzQuMDQ1LS4wODMuMTA4aDIuMTE1bC4wMjQtLjAyNWMuMDI4LS4wMy40NDItLjU2LjktMS43NjkuMTkyLS41MDMuNDAzLTEuMTc3LjU5LTIuMDI4bDEuNDU2IDMuODAyaDIuMDI2bC0yLjA3LTQuOTVoLTEuMTlsLjAxLS4wNmMuMTI0LS43NzcuMjIyLTEuNjY2LjI3MS0yLjY2NWwuMDA0LS4wNzV2LS4wNzNabS0xMy45OTMgMy44MzRoLTIuMTM0bDEuODIyIDQuMDA5aDIuMzM3bC0yLjAyNS00LjAxWm0xMC43NzYtMi44NjdoLTcuNDJ2MS43NDVoNC43N3YyLjk0Yy0uMDA2LjI0LS4xNjUuNDQ4LS4zNDkuNDU2SDE4Ljc2N3YtLjc5MmgyLjI1MnYtMS42OGgtMy44OHY0LjIwMmg1LjM4MWMuNDg5LS4wMS44ODUtLjQ1Ni44OTgtMS4wMTNWMTUuMmguOTE1di0xLjc2NFptLTExLjk2LTcuNzVoLTEuOTE2bC4wMDMuMTQ0Yy4wODcgNC43MTctLjM3OSA2LjQzLS4zNzkgNi40M2E2LjI4NCA2LjI4NCAwIDAgMS0uMjk3IDEuMTk0SDIuNDc1bC4wMSAxLjcwOGg2LjUxMmwtLjA0OC4wODNjLTEuNTc5IDIuNzE2LTQuMTc4IDUuMDE1LTQuMjMgNS4wNnYuMDAyaDIuNDhsLjA2NS0uMDU3YzIuMTI0LTEuODY1IDMuNjE0LTQuNjcyIDMuNjE0LTQuNjcyLjA4LS4xMzIuMTU5LS4yNzQuMjI4LS40MTZoNC45ODFsLS4wMS0xLjcwOEgxMS43MWwuMDI1LS4wOTljLjgyOC0zLjI4NC42MzktNy42NjguNjM5LTcuNjY4Wm0xMS45NiAwaC03LjQydjEuNzQ1aDQuNzd2Mi45NDVjLS4wMDYuMjQtLjE2NS40NDgtLjM0OS40NTZIMTguNzY3di0uNzk3aDIuMjUydi0xLjY4aC0zLjg4djQuMTk3aDUuMzgxYy40ODktLjAxLjg4NS0uNDUuODk4LTEuMDAzVjcuNDQ3aC45MTV2LTEuNzZabTIuNCAwaC0xLjcyNnYuMjQ1bC4wMDIuMDUyYTcuMzA0IDcuMzA0IDAgMCAxLS43OTUgMy40OTlsLS4wMjMuMDQ1LS4wMy4wNTQtLjA1NCAyLjYuMzc5LS4yNi4wMTYtLjAxYy40NDctLjMwNC45LS45ODkgMS4zNjYtMi4wNDIuMjM2LS41NDIuNDExLTEuMDQyLjQ5Ny0xLjNsLjAwNC0uMDE0aDEuODhsLS4wMS4wNTJjLS4xOC45MzItLjM3NyAxLjY1Mi0uNzQ4IDIuMzcxLS4yNTIuNDgxLS40MjMuNzI2LS41MTIuNzMzaC0uMDA1IDEuNzMxbC4wMTItLjAwOWMuMTU0LS4xMjUuMzEyLS4zNjYuNDc1LS43MjQuMjUxLS41NDIuNzc3LTIuODgzLjg3LTMuMzE3LjA5NC0uNDM1LjAzNS0uNjc1LS4zNDgtLjctLjI1NC0uMDE0LTEuMjgzLS4wMjgtMy4wODgtLjA0M2gtLjA1NWwuMTYyLTEuMjMxWk00LjU1NSA5LjUzbC0uMTQ5IDEuODMgNC4wNC42NDIuMjg4LTEuODE2LTQuMTgtLjY1NlptLjEwOS0zLjM5Ny0uMTQ5IDEuODMgNC4wNC42NDIuMjg4LTEuODIxLTQuMTgtLjY1MVoiIGZpbGw9IiNFMDIwMjAiIGZpbGwtcnVsZT0ibm9uemVybyIvPjwvZz48L3N2Zz4="
 )
 
 type oauthProviderInfo struct {
@@ -363,6 +364,153 @@ func (s *Server) fetchOAuthUser(r *http.Request, accessToken string) (oauthUserI
 	return info, nil
 }
 
+func (s *Server) oauthResolveUser(r *http.Request, info oauthUserInfo) (*models.User, string) {
+	username := oauthSanitizeUsername(info.Username, info.ExternalID)
+	user, err := s.db.GetUserByUsername(r.Context(), username)
+	if err != nil || user == nil {
+		if info.ExternalID != "" {
+			if bySub, subErr := s.db.GetUserByOAuthSub(r.Context(), info.ExternalID); subErr == nil && bySub != nil {
+				user = bySub
+				if user.Username != username {
+					if renameErr := s.db.RenameOAuthUser(r.Context(), user.ID, username, info.DisplayName, info.Email, info.Phone, info.ExternalID); renameErr != nil {
+						logOAuthError("oauth rename user", renameErr)
+						if syncErr := s.db.UpdateOAuthProfile(r.Context(), user.ID, info.DisplayName, info.Email, info.Phone, info.ExternalID); syncErr != nil {
+							logOAuthError("oauth sync profile", syncErr)
+						}
+					} else {
+						user.Username = username
+					}
+				} else if syncErr := s.db.UpdateOAuthProfile(r.Context(), user.ID, info.DisplayName, info.Email, info.Phone, info.ExternalID); syncErr != nil {
+					logOAuthError("oauth sync profile", syncErr)
+				}
+			}
+		}
+	}
+	if user == nil {
+		if !s.cfg.OAuthEducoderAutoCreate {
+			return nil, "该头歌账号尚未在平台注册，请联系管理员"
+		}
+		randomPassword := oauthRandomHex(24)
+		if randomPassword == "" {
+			return nil, "创建用户失败，请稍后重试"
+		}
+		displayName := info.DisplayName
+		if displayName == "" {
+			displayName = info.Username
+		}
+		if displayName == "" {
+			displayName = username
+		}
+		user, err = s.db.ReserveCreateUser(r.Context(), username, randomPassword, displayName, info.Email, info.Phone, info.ExternalID, false, 0, 0, 0)
+		if err != nil {
+			logOAuthError("oauth create user", err)
+			return nil, "创建平台账号失败，请稍后重试"
+		}
+		s.db.Audit(r.Context(), user.ID, user.Username, "oauth_register", "educoder", info.ExternalID)
+	} else if err := s.db.UpdateOAuthProfile(r.Context(), user.ID, info.DisplayName, info.Email, info.Phone, info.ExternalID); err != nil {
+		logOAuthError("oauth sync profile", err)
+	}
+	if user.Disabled {
+		return nil, "账号已被禁用，请联系平台管理员"
+	}
+	return user, ""
+}
+
+func (s *Server) oauthIssueToken(r *http.Request, user *models.User, target, detail string) (string, error) {
+	token, err := s.auth.Token(user.ID, user.Username)
+	if err != nil {
+		return "", err
+	}
+	s.db.Audit(r.Context(), user.ID, user.Username, "oauth_login", target, detail)
+	return token, nil
+}
+
+func oauthAutologinToken(r *http.Request) string {
+	if r.Body != nil {
+		var body struct {
+			Token string `json:"token"`
+		}
+		dec := json.NewDecoder(io.LimitReader(r.Body, 1<<16))
+		if err := dec.Decode(&body); err == nil {
+			if token := strings.Trim(strings.TrimSpace(body.Token), "\""); token != "" {
+				return token
+			}
+		}
+	}
+	if c, err := r.Cookie(oauthAutologinCookie); err == nil {
+		return strings.Trim(strings.TrimSpace(c.Value), "\"")
+	}
+	return ""
+}
+
+func (s *Server) fetchOAuthSessionUser(r *http.Request, token string) (oauthUserInfo, error) {
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, s.cfg.OAuthEducoderSessionUserinfoURL, nil)
+	if err != nil {
+		return oauthUserInfo{}, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Cookie", (&http.Cookie{Name: oauthAutologinCookie, Value: token}).String())
+	resp, err := s.oauthHTTPClient().Do(req)
+	if err != nil {
+		return oauthUserInfo{}, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return oauthUserInfo{}, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return oauthUserInfo{}, fmt.Errorf("session userinfo failed (%d)", resp.StatusCode)
+	}
+	var root map[string]any
+	dec := json.NewDecoder(strings.NewReader(string(body)))
+	dec.UseNumber()
+	if err := dec.Decode(&root); err != nil {
+		return oauthUserInfo{}, err
+	}
+	data := root
+	if nested, ok := root["data"].(map[string]any); ok {
+		data = nested
+	}
+	if oauthString(data, "login") == "" {
+		return oauthUserInfo{}, errors.New("autologin cookie is not associated with a logged-in user")
+	}
+	info := parseOAuthUserInfo(body)
+	if info.Username == "" && info.ExternalID == "" {
+		return oauthUserInfo{}, errors.New("session userinfo contains no identity")
+	}
+	return info, nil
+}
+
+func (s *Server) handleOAuthEducoderAutologin(w http.ResponseWriter, r *http.Request) {
+	if !s.oauthEducoderEnabled() {
+		writeError(w, http.StatusUnauthorized, "头歌平台 OAuth 登录未启用")
+		return
+	}
+	token := oauthAutologinToken(r)
+	if token == "" {
+		writeError(w, http.StatusUnauthorized, "未检测到自动登录凭据")
+		return
+	}
+	info, err := s.fetchOAuthSessionUser(r, token)
+	if err != nil {
+		logOAuthError("oauth autologin userinfo", err)
+		writeError(w, http.StatusUnauthorized, "自动登录凭据无效或已过期")
+		return
+	}
+	user, msg := s.oauthResolveUser(r, info)
+	if user == nil {
+		writeError(w, http.StatusForbidden, msg)
+		return
+	}
+	platformToken, err := s.oauthIssueToken(r, user, "educoder_autologin", "")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "签发登录令牌失败，请稍后重试")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"token": platformToken, "user": *user})
+}
+
 func (s *Server) handleOAuthEducoderCallback(w http.ResponseWriter, r *http.Request) {
 	if !s.oauthEducoderEnabled() {
 		oauthRedirectError(w, r, "头歌平台 OAuth 登录未启用")
@@ -402,64 +550,16 @@ func (s *Server) handleOAuthEducoderCallback(w http.ResponseWriter, r *http.Requ
 		oauthRedirectError(w, r, "获取头歌平台用户信息失败，请确认应用已获授权")
 		return
 	}
-	username := oauthSanitizeUsername(info.Username, info.ExternalID)
-	user, err := s.db.GetUserByUsername(r.Context(), username)
-	if err != nil || user == nil {
-		if info.ExternalID != "" {
-			if bySub, subErr := s.db.GetUserByOAuthSub(r.Context(), info.ExternalID); subErr == nil && bySub != nil {
-				user = bySub
-				if user.Username != username {
-					if renameErr := s.db.RenameOAuthUser(r.Context(), user.ID, username, info.DisplayName, info.Email, info.Phone, info.ExternalID); renameErr != nil {
-						logOAuthError("oauth rename user", renameErr)
-						if syncErr := s.db.UpdateOAuthProfile(r.Context(), user.ID, info.DisplayName, info.Email, info.Phone, info.ExternalID); syncErr != nil {
-							logOAuthError("oauth sync profile", syncErr)
-						}
-					} else {
-						user.Username = username
-					}
-				} else if syncErr := s.db.UpdateOAuthProfile(r.Context(), user.ID, info.DisplayName, info.Email, info.Phone, info.ExternalID); syncErr != nil {
-					logOAuthError("oauth sync profile", syncErr)
-				}
-			}
-		}
-	}
+	user, msg := s.oauthResolveUser(r, info)
 	if user == nil {
-		if !s.cfg.OAuthEducoderAutoCreate {
-			oauthRedirectError(w, r, "该头歌账号尚未在平台注册，请联系管理员")
-			return
-		}
-		randomPassword := oauthRandomHex(24)
-		if randomPassword == "" {
-			oauthRedirectError(w, r, "创建用户失败，请稍后重试")
-			return
-		}
-		displayName := info.DisplayName
-		if displayName == "" {
-			displayName = info.Username
-		}
-		if displayName == "" {
-			displayName = username
-		}
-		user, err = s.db.ReserveCreateUser(r.Context(), username, randomPassword, displayName, info.Email, info.Phone, info.ExternalID, false, 0, 0, 0)
-		if err != nil {
-			logOAuthError("oauth create user", err)
-			oauthRedirectError(w, r, "创建平台账号失败，请稍后重试")
-			return
-		}
-		s.db.Audit(r.Context(), user.ID, user.Username, "oauth_register", "educoder", info.ExternalID)
-	} else if err := s.db.UpdateOAuthProfile(r.Context(), user.ID, info.DisplayName, info.Email, info.Phone, info.ExternalID); err != nil {
-		logOAuthError("oauth sync profile", err)
-	}
-	if user.Disabled {
-		oauthRedirectError(w, r, "账号已被禁用，请联系平台管理员")
+		oauthRedirectError(w, r, msg)
 		return
 	}
-	token, err := s.auth.Token(user.ID, user.Username)
+	token, err := s.oauthIssueToken(r, user, "educoder", "")
 	if err != nil {
 		oauthRedirectError(w, r, "签发登录令牌失败，请稍后重试")
 		return
 	}
-	s.db.Audit(r.Context(), user.ID, user.Username, "oauth_login", "educoder", "")
 	ticket := s.oauthSign(oauthSignedPayload{
 		Token: token,
 		Exp:   time.Now().Add(oauthTicketTTL).Unix(),
