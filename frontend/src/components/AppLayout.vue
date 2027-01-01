@@ -8,7 +8,7 @@
           <div class="env">Research Cloud · Container</div>
         </div>
       </div>
-      <el-menu :default-active="route.path" router background-color="transparent" text-color="#cbd5e1">
+      <el-menu :default-active="route.path" background-color="transparent" @select="onMenuSelect">
         <div class="menu-group">我的</div>
         <el-menu-item index="/">
           <el-icon><DataBoard /></el-icon><span>工作台</span>
@@ -31,9 +31,19 @@
         <el-menu-item index="/messages">
           <el-icon><Bell /></el-icon><span>消息中心</span>
         </el-menu-item>
-        <div class="menu-external" role="button" tabindex="0" @click="openHelpTab" @keydown.enter="openHelpTab">
-          <el-icon><QuestionFilled /></el-icon><span>帮助文档</span>
-        </div>
+        <el-menu-item index="__help__">
+          <el-icon>
+            <svg viewBox="0 0 1024 1024" fill="none" stroke="currentColor" stroke-width="64" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <g transform="translate(-64 -64) scale(1.125)">
+                <path d="M512 256c-96-60-224-72-352-40v608c128-32 256-20 352 40 96-60 224-72 352-40V216c-128-32-256-20-352 40z" />
+                <path d="M512 256v608" />
+                <path d="M256 384h128M256 512h112" />
+                <path d="M608 376c0-48 40-88 96-88s96 40 96 88c0 44-28 68-64 88-20 12-32 28-32 52" />
+                <path d="M704 616v8" />
+              </g>
+            </svg>
+          </el-icon><span>帮助文档</span>
+        </el-menu-item>
 
         <template v-if="auth.isAdmin">
           <div class="menu-group">平台管理</div>
@@ -253,6 +263,14 @@ function openHelpTab() {
   window.open('/help', '_blank', 'noopener,noreferrer')
 }
 
+function onMenuSelect(index) {
+  if (index === '__help__') {
+    openHelpTab()
+    return
+  }
+  router.push(index)
+}
+
 function onCommand(cmd) {
   if (cmd === 'logout') {
     auth.logout()
@@ -264,44 +282,36 @@ function onCommand(cmd) {
 </script>
 
 <style scoped>
-.topbar-right { display: flex; align-items: center; gap: 18px; }
+.topbar-right { display: flex; align-items: center; gap: var(--space-4); }
 .msg-badge { display: inline-flex; align-items: center; }
 .msg-btn {
-  border: 1px solid #e5e7eb; background: #fff; color: #374151; width: 34px; height: 34px;
-  border-radius: 8px; display: inline-flex; align-items: center; justify-content: center;
-  cursor: pointer; font-size: 17px; transition: background .15s, color .15s;
+  border: 1px solid var(--color-border); background: var(--white); color: var(--color-text-secondary); width: 44px; height: 44px;
+  border-radius: var(--radius-sm); display: inline-flex; align-items: center; justify-content: center;
+  cursor: pointer; font-size: 17px; transition: background var(--dur-fast) ease-out, color var(--dur-fast) ease-out;
 }
-.msg-btn:hover { background: #eff6ff; color: #2563eb; border-color: #bfdbfe; }
+.msg-btn:hover { background: var(--color-accent-soft); color: var(--color-accent); border-color: var(--color-accent-border); }
 .msg-panel__head {
   display: flex; align-items: center; justify-content: space-between;
-  font-weight: 600; font-size: 14px; padding-bottom: 10px; border-bottom: 1px solid #eef2f7;
+  font-weight: 600; font-size: var(--text-base); padding-bottom: var(--space-3); border-bottom: 1px solid var(--color-border-subtle);
 }
-.msg-panel__empty { text-align: center; color: #9ca3af; font-size: 13px; padding: 28px 0; }
+.msg-panel__empty { text-align: center; color: var(--color-faint); font-size: var(--text-sm); padding: var(--space-6) 0; }
 .msg-panel__list { max-height: 360px; overflow-y: auto; }
-.msg-item { padding: 10px 8px; margin: 0 -8px; border-bottom: 1px solid #f3f4f6; border-radius: 6px; cursor: pointer; transition: background .15s; }
-.msg-item:hover { background: #f3f6ff; }
-.msg-item--unread .msg-item__title { font-weight: 600; color: #111827; }
-.msg-item__top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.msg-item__time { font-size: 11px; color: #9ca3af; }
-.msg-item__title { font-size: 13px; color: #374151; margin-top: 6px; }
+.msg-item { padding: var(--space-3) var(--space-2); margin: 0 calc(var(--space-2) * -1); border-bottom: 1px solid var(--color-border-subtle); border-radius: var(--radius-sm); cursor: pointer; transition: background var(--dur-fast) ease-out; }
+.msg-item:hover { background: var(--color-accent-soft); }
+.msg-item--unread .msg-item__title { font-weight: 600; color: var(--color-text); }
+.msg-item__top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.msg-item__time { font-size: var(--text-xxs); color: var(--color-faint); font-variant-numeric: tabular-nums; }
+.msg-item__title { font-size: var(--text-sm); color: var(--color-text-secondary); margin-top: var(--space-2); }
 .msg-item__content {
-  font-size: 12px; color: #6b7280; margin-top: 4px; white-space: pre-wrap;
-  word-break: break-word; line-height: 1.5;
+  font-size: var(--text-xs); color: var(--color-muted); margin-top: var(--space-1); white-space: pre-wrap;
+  word-break: break-word; line-height: var(--lh-normal);
 }
-.msg-item__actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
-.msg-panel__foot { display: flex; justify-content: flex-end; padding-top: 10px; }
-.menu-external {
-  display: flex; align-items: center; height: 44px; border-radius: 8px;
-  padding: 0 20px; margin: 0 8px; color: #cbd5e1; cursor: pointer;
-  font-size: 14px; user-select: none;
-}
-.menu-external:hover { background: #172033; color: #fff; }
-@media (max-width: 900px) {
-  .menu-external { padding: 0; justify-content: center; }
-  .menu-external span { display: none; }
-}
+.msg-item__actions { display: flex; justify-content: flex-end; gap: var(--space-3); margin-top: var(--space-1); }
+.msg-panel__foot { display: flex; justify-content: flex-end; padding-top: var(--space-3); }
 .menu-group {
-  color: #475569; font-size: 11px; padding: 16px 20px 6px; letter-spacing: 1px; text-transform: uppercase;
+  color: var(--color-sidebar-muted); font-size: var(--text-xxs);
+  padding: var(--space-4) var(--space-5) var(--space-2);
+  letter-spacing: .08em; text-transform: uppercase;
 }
 .user-chip {
   cursor: default;
@@ -315,21 +325,21 @@ function onCommand(cmd) {
 .user-arrow {
   border: none;
   background: transparent;
-  color: #6b7280;
+  color: var(--color-muted);
   padding: 4px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
 .user-arrow:hover {
-  background: #f3f4f6;
-  color: #374151;
+  background: var(--color-border-subtle);
+  color: var(--color-text-secondary);
 }
 .user-arrow:focus-visible {
-  background: #f3f4f6;
-  box-shadow: 0 0 0 2px #e5e7eb;
+  background: var(--color-border-subtle);
+  box-shadow: 0 0 0 2px var(--color-border);
 }
 .user-meta {
   display: flex;
@@ -338,13 +348,13 @@ function onCommand(cmd) {
   line-height: 1.25;
 }
 .user-name {
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-weight: 600;
   line-height: 1.25;
 }
 .user-role {
-  font-size: 12px;
+  font-size: var(--text-xs);
   line-height: 1.25;
-  color: #6b7280;
+  color: var(--color-muted);
 }
 </style>

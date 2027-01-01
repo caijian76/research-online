@@ -176,7 +176,7 @@ onBeforeUnmount(() => off())
 
 <style scoped>
 .toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
-.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.mono { font-family: var(--font-mono); }
 .break { word-break: break-all; }
 .desc-cell { white-space: pre-line; line-height: 1.5; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 </style>

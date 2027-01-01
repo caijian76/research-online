@@ -42,14 +42,13 @@
         </el-table-column>
         <el-table-column label="模板" min-width="220">
           <template #default="{ row }">
-            <div style="font-weight: 600">{{ row.name }}</div>
             <el-tooltip v-if="row.description" placement="top" effect="light" :show-after="200">
               <template #content>
                 <div style="max-width: 480px; max-height: 320px; overflow: auto; white-space: pre-line; line-height: 1.6; word-break: break-word;">{{ row.description }}</div>
               </template>
-              <div class="small muted desc-cell">{{ row.description }}</div>
+              <div class="tpl-name-tip" style="font-weight: 600">{{ row.name }}</div>
             </el-tooltip>
-            <div v-else class="small muted">-</div>
+            <div v-else style="font-weight: 600">{{ row.name }}</div>
           </template>
         </el-table-column>
         <el-table-column label="镜像" min-width="240">
@@ -177,7 +176,7 @@
           <el-button link type="danger" size="small" @click="removeCustomService(i)">删除</el-button>
         </div>
         <div class="tpl-custom-actions">
-          <el-button size="small" plain @click="addCustomService"><el-icon><Plus /></el-icon>&nbsp;添加自定义服务</el-button>
+          <el-button size="small" plain @click="addCustomService"><el-icon><Plus /></el-icon>&nbsp;添加服务</el-button>
           <span class="tpl-svc-empty">名称支持字母、数字、点、下划线、连字符（≤40 字）；端口不能与系统服务冲突；最多 20 个</span>
         </div>
         <div class="tpl-section-title">状态</div>
@@ -588,7 +587,7 @@ onBeforeUnmount(() => { offEvents(); offImages() })
 }
 .tpl-filter :deep(.el-radio-button__inner) {
   border-left: 1px solid var(--el-border-color);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   box-shadow: none;
 }
 .tpl-filter :deep(.el-radio-button__inner:hover) {
@@ -600,10 +599,12 @@ onBeforeUnmount(() => { offEvents(); offImages() })
   box-shadow: none;
 }
 .unit-tpl-toolbar { display: flex; align-items: center; justify-content: flex-end; gap: 16px; margin-bottom: 12px; }
-.unit { margin-left: 8px; color: #6b7280; font-size: 13px; }
-.desc-cell {
-  white-space: pre-line; line-height: 1.5; word-break: break-word; cursor: help;
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+.unit { margin-left: 8px; color: var(--color-muted); font-size: var(--text-sm); }
+.tpl-name-tip {
+  display: inline-block;
+  cursor: help;
+  border-bottom: 1px dashed var(--color-border);
+  line-height: 1.4;
 }
 
 .tpl-form { padding: 2px 4px; }
@@ -611,21 +612,21 @@ onBeforeUnmount(() => { offEvents(); offImages() })
 .tpl-3col { grid-template-columns: repeat(3, 1fr); }
 .tpl-single { margin-bottom: 14px; }
 .tpl-field { min-width: 0; }
-.tpl-label { font-size: 13px; margin-bottom: 6px; color: var(--el-text-color-primary); }
+.tpl-label { font-size: var(--text-sm); margin-bottom: 6px; color: var(--el-text-color-primary); }
 .tpl-label-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
 .tpl-label-row .tpl-label { margin-bottom: 0; }
 .tpl-label-actions { display: flex; align-items: center; gap: 6px; }
 .tpl-label-actions :deep(.el-button + .el-button) { margin-left: 0; }
-.tpl-section-title { font-size: 13px; font-weight: 500; color: var(--el-text-color-primary); border-top: 1px solid var(--el-border-color-lighter); padding-top: 12px; margin: 8px 0 12px; }
+.tpl-section-title { font-size: var(--text-sm); font-weight: 500; color: var(--el-text-color-primary); border-top: 1px solid var(--el-border-color-lighter); padding-top: 12px; margin: 8px 0 12px; }
 .tpl-svc { display: flex; align-items: center; gap: 12px; padding: 5px 0; }
-.tpl-svc-name { width: 110px; font-size: 13px; }
-.tpl-svc-state { width: 52px; font-size: 12px; color: var(--el-color-primary); }
-.tpl-sub-title { font-size: 13px; color: var(--el-text-color-primary); margin: 14px 0 6px; }
+.tpl-svc-name { width: 110px; font-size: var(--text-sm); }
+.tpl-svc-state { width: 52px; font-size: var(--text-xs); color: var(--el-color-primary); }
+.tpl-sub-title { font-size: var(--text-sm); font-weight: 500; color: var(--el-text-color-primary); margin: 14px 0 6px; }
 .tpl-custom-row { display: flex; align-items: center; gap: 12px; padding: 4px 0; }
 .tpl-custom-actions { display: flex; align-items: center; gap: 12px; padding-top: 6px; }
-.tpl-svc-empty { font-size: 12px; color: var(--el-text-color-secondary); }
+.tpl-svc-empty { font-size: var(--text-xs); color: var(--el-text-color-secondary); }
 .break { word-break: break-all; }
-.tpl-hint { font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.5; }
+.tpl-hint { font-size: var(--text-xs); color: var(--el-text-color-secondary); line-height: 1.5; }
 .hint-warn { color: var(--el-color-warning); }
 .hint-ok { color: var(--el-color-success); }
 </style>

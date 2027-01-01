@@ -87,7 +87,7 @@ function initTerminal() {
     fontSize: 14,
     fontFamily: 'Menlo, Monaco, "Courier New", monospace',
     scrollback: 10000,
-    theme: { background: '#0b1220', foreground: '#e2e8f0', cursor: '#38bdf8' }
+    theme: { background: '#0d1522', foreground: '#dce6f2', cursor: '#7fb8f0' }
   })
   fit = new FitAddon()
   term.loadAddon(fit)
@@ -204,23 +204,25 @@ onBeforeUnmount(teardown)
 <style scoped>
 .webssh-page {
   position: fixed; inset: 0; display: flex; flex-direction: column;
-  background: #0b1220; color: #e2e8f0;
+  background: var(--ink-950); color: var(--color-code-text);
 }
 .ws-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 16px;
-  padding: 12px 18px; background: #111c31; border-bottom: 1px solid #1e293b;
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-4);
+  padding: var(--space-3) var(--space-5); background: var(--ink-900);
+  border-bottom: 1px solid var(--color-sidebar-border);
 }
-.ws-title { display: flex; align-items: center; gap: 10px; color: #38bdf8; }
-.ws-name { color: #f8fafc; font-size: 15px; font-weight: 600; }
-.ws-sub { color: #94a3b8; font-size: 12px; margin-top: 2px; }
-.ws-actions { display: flex; align-items: center; gap: 10px; }
-.ws-actions :deep(.el-button.is-text) { color: #cbd5e1; }
-.ws-alert { margin: 12px 18px 0; }
-.ws-term-wrap { flex: 1; min-height: 0; display: flex; padding: 10px 14px; }
+.ws-title { display: flex; align-items: center; gap: var(--space-3); color: var(--color-sidebar-active-bright); }
+.ws-name { color: var(--white); font-family: var(--font-display); font-size: var(--text-base); font-weight: 600; }
+.ws-sub { color: var(--color-sidebar-muted); font-size: var(--text-xs); margin-top: 2px; }
+.ws-actions { display: flex; align-items: center; gap: var(--space-3); }
+.ws-actions :deep(.el-button.is-text) { color: var(--color-sidebar-text); }
+.ws-alert { margin: var(--space-3) var(--space-5) 0; }
+.ws-term-wrap { flex: 1; min-height: 0; display: flex; padding: var(--space-3) var(--space-4); }
 .ws-term { flex: 1; min-height: 0; overflow: hidden; }
 .ws-term :deep(.xterm) { height: 100%; }
 .ws-tip {
-  flex-shrink: 0; padding: 6px 18px 10px; color: #64748b; font-size: 12px;
-  border-top: 1px solid #16213a; background: #0b1220;
+  flex-shrink: 0; padding: var(--space-2) var(--space-5) var(--space-3);
+  color: var(--color-sidebar-muted); font-size: var(--text-xs);
+  border-top: 1px solid var(--color-sidebar-border); background: var(--ink-950);
 }
 </style>

@@ -20,7 +20,7 @@
           <span class="quota-value">已用 {{ gi(auth.user?.used_storage_gi) }} / {{ gi(auth.user?.storage_gi) }} GiB</span>
           <span class="quota-free">可用 {{ gi(freeStorageGi) }} GiB</span>
         </div>
-        <el-progress :percentage="pct(auth.user?.used_storage_gi, auth.user?.storage_gi)" :stroke-width="6" color="#059669" />
+        <el-progress :percentage="pct(auth.user?.used_storage_gi, auth.user?.storage_gi)" :stroke-width="6" color="var(--metric-storage)" />
         <div class="small muted" style="margin-top: 6px">统计包含全部环境配置存储与个人共享存储容量。</div>
       </div>
 
@@ -297,17 +297,17 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .quota-card {
-  background: #f8fafc; border: 1px dashed #dbe3ee; border-radius: 10px;
+  background: var(--color-surface-subtle); border: 1px dashed var(--color-border); border-radius: var(--radius-md);
   padding: 14px 16px; margin-bottom: 16px;
 }
 .quota-main { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
-.quota-label { font-size: 13px; color: #6b7280; }
-.quota-value { font-size: 15px; font-weight: 600; }
-.quota-free { font-size: 12px; color: #059669; }
+.quota-label { font-size: var(--text-sm); color: var(--color-muted); }
+.quota-value { font-size: var(--text-base); font-weight: 600; }
+.quota-free { font-size: var(--text-xs); color: var(--metric-storage); }
 .form-hint { margin-top: 4px; line-height: 1.5; }
-.hint-warn { color: #e6a23c; }
+.hint-warn { color: var(--color-warning); }
 .pvc-preview {
   width: 100%; background: var(--el-fill-color-light); border: 1px solid var(--el-border-color-lighter);
-  border-radius: 6px; padding: 6px 10px; font-size: 12px; word-break: break-all;
+  border-radius: var(--radius-sm); padding: 6px 10px; font-size: var(--text-xs); word-break: break-all;
 }
 </style>

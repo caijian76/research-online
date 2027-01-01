@@ -11,7 +11,7 @@
           </div>
         </div>
         <div>
-          <el-tag :type="statusOf(env.status).type">{{ statusOf(env.status).label }}</el-tag>
+          <EnvStatusTag :status="env.status" :tip="env.status_message || env.status" />
         </div>
       </div>
       <el-alert v-if="env.status !== 'running'" type="warning" :closable="false" show-icon style="margin-bottom: 14px"
@@ -131,7 +131,8 @@ import { ElMessage } from 'element-plus'
 import api from '@/api'
 import { onEvent } from '@/ws'
 import { rememberProxyScope } from '@/proxyCookies'
-import { copyText, cpuCores, memGiB, gi, statusOf, fmtTime } from '@/utils'
+import { copyText, cpuCores, memGiB, gi, fmtTime } from '@/utils'
+import EnvStatusTag from './EnvStatusTag.vue'
 
 const props = defineProps({ modelValue: Boolean, envId: Number })
 const emit = defineEmits(['update:modelValue'])
@@ -223,13 +224,13 @@ defineExpose({ reload: load })
 .conn-grid.single > .panel { grid-column: 1 / -1; width: 100%; max-width: calc(50% - 8px); justify-self: center; }
 .inner { margin-bottom: 0; padding: 18px; display: flex; flex-direction: column; }
 .conn-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.inner h4 { margin: 0; display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; }
+.inner h4 { margin: 0; display: flex; align-items: center; gap: 6px; font-size: var(--text-base); font-weight: 600; }
 .inner > p { margin: 8px 0 0; line-height: 1.5; min-height: 36px; }
 .conn-actions { margin: 10px 0; }
 .conn-actions .el-button { width: 100%; margin-left: 0; }
 .code-box { margin-bottom: 0; }
-.code-box .copy { color: #94a3b8; }
-.kv { display: grid; grid-template-columns: 44px 1fr; row-gap: 8px; font-size: 13px; margin-top: 12px; align-items: center; }
-.meta { display: flex; gap: 18px; flex-wrap: wrap; color: #6b7280; font-size: 12px; margin-top: 16px; border-top: 1px solid #f1f5f9; padding-top: 12px; }
+.code-box .copy { color: var(--color-sidebar-muted); }
+.kv { display: grid; grid-template-columns: 44px 1fr; row-gap: 8px; font-size: var(--text-sm); margin-top: 12px; align-items: center; }
+.meta { display: flex; gap: 18px; flex-wrap: wrap; color: var(--color-muted); font-size: var(--text-xs); margin-top: 16px; border-top: 1px solid var(--color-border-subtle); padding-top: 12px; }
 @media (max-width: 700px) { .conn-grid { grid-template-columns: 1fr; } }
 </style>

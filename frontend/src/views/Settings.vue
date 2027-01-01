@@ -164,7 +164,7 @@ onBeforeUnmount(() => offEvents())
 </script>
 
 <style scoped>
-.unit { margin-left: 8px; color: #6b7280; font-size: 13px; }
+.unit { margin-left: 8px; color: var(--color-muted); font-size: var(--text-sm); }
 .settings-form :deep(.el-form-item__label)::before {
   content: '*';
   margin-right: 4px;
@@ -175,7 +175,7 @@ onBeforeUnmount(() => offEvents())
   color: var(--el-color-danger);
 }
 .capacity-row { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
-.field-label { font-size: 14px; color: var(--el-text-color-regular); font-weight: 500; white-space: nowrap; }
+.field-label { font-size: var(--text-base); color: var(--el-text-color-regular); font-weight: 500; white-space: nowrap; }
 .field-label-slider { margin-left: 16px; }
 .field-control { display: flex; align-items: center; }
 .field-control :deep(.el-input-number) { width: 180px; flex: 0 0 180px; }

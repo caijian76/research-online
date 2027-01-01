@@ -328,23 +328,23 @@ onBeforeUnmount(() => off())
 </script>
 
 <style scoped>
-.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.mono { font-family: var(--font-mono); }
 .break { word-break: break-all; }
 .desc-cell { white-space: pre-line; line-height: 1.5; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .tpl-form { padding: 2px 4px; }
 .tpl-single { margin-bottom: 14px; }
 .tpl-field { min-width: 0; }
-.tpl-label { font-size: 13px; margin-bottom: 6px; color: var(--el-text-color-primary); }
-.tpl-hint { font-size: 12px; color: var(--el-text-color-secondary); margin-top: 6px; line-height: 1.5; }
-.hint-warn { color: var(--el-color-warning); font-size: 12px; }
-.source-card { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--el-border-color-lighter); border-radius: 6px; background: var(--el-fill-color-lighter); font-size: 13px; line-height: 1.8; }
+.tpl-label { font-size: var(--text-sm); margin-bottom: 6px; color: var(--el-text-color-primary); }
+.tpl-hint { font-size: var(--text-xs); color: var(--el-text-color-secondary); margin-top: 6px; line-height: 1.5; }
+.hint-warn { color: var(--el-color-warning); font-size: var(--text-xs); }
+.source-card { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--el-border-color-lighter); border-radius: var(--radius-sm); background: var(--el-fill-color-lighter); font-size: var(--text-sm); line-height: 1.8; }
 .tpl-option-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .confirm-checkbox { height: auto; align-items: flex-start; white-space: normal; }
 .confirm-checkbox :deep(.el-checkbox__input) { margin-top: 2px; }
 .confirm-checkbox :deep(.el-checkbox__label) { white-space: normal; line-height: 1.6; }
-.confirm-text { font-size: 13px; color: var(--el-text-color-regular); }
+.confirm-text { font-size: var(--text-sm); color: var(--el-text-color-regular); }
 .exclude-hover { cursor: help; border-bottom: 1px dashed var(--el-border-color); }
-.exclude-tip { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; min-width: 460px; font-size: 12px; line-height: 1.6; }
+.exclude-tip { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; min-width: 460px; font-size: var(--text-xs); line-height: 1.6; }
 .exclude-col { min-width: 0; }
 .exclude-title { font-weight: 600; margin-bottom: 4px; color: var(--el-text-color-primary); }
 </style>

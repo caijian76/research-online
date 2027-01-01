@@ -19,21 +19,21 @@
           <div class="hint">可分配余额 {{ cpuCores(remainingCpuMilli) }} 核</div>
         </div>
         <div class="stat-card">
-          <div class="stat-icon" style="color: #7c3aed; background: #f5f3ff"><Coin /></div>
+          <div class="stat-icon" style="color: var(--metric-mem); background: var(--metric-mem-soft)"><Coin /></div>
           <div class="label">内存 已分配 / 平台上限</div>
           <div class="value">{{ memGiB(overview.allocated?.mem_mi) }} <span class="small muted">/ {{ memGiB(overview.platform_limits?.mem_mi) }} GiB</span></div>
-          <el-progress :percentage="pct(overview.allocated?.mem_mi, overview.platform_limits?.mem_mi)" :stroke-width="6" color="#7c3aed" style="margin-top: 10px" />
+          <el-progress :percentage="pct(overview.allocated?.mem_mi, overview.platform_limits?.mem_mi)" :stroke-width="6" color="var(--metric-mem)" style="margin-top: 10px" />
           <div class="hint">可分配余额 {{ memGiB(remainingMemMi) }} GiB</div>
         </div>
         <div class="stat-card">
-          <div class="stat-icon" style="color: #059669; background: #ecfdf5"><FolderOpened /></div>
+          <div class="stat-icon" style="color: var(--metric-storage); background: var(--color-success-soft)"><FolderOpened /></div>
           <div class="label">存储 已分配 / 平台上限</div>
           <div class="value">{{ gi(overview.allocated?.storage_gi) }} <span class="small muted">/ {{ gi(overview.platform_limits?.storage_gi) }} GiB</span></div>
-          <el-progress :percentage="pct(overview.allocated?.storage_gi, overview.platform_limits?.storage_gi)" :stroke-width="6" color="#059669" style="margin-top: 10px" />
+          <el-progress :percentage="pct(overview.allocated?.storage_gi, overview.platform_limits?.storage_gi)" :stroke-width="6" color="var(--metric-storage)" style="margin-top: 10px" />
           <div class="hint">StorageClass: {{ overview.storage_class }}</div>
         </div>
         <div class="stat-card">
-          <div class="stat-icon" style="color: #ea580c; background: #fff7ed"><OfficeBuilding /></div>
+          <div class="stat-icon" style="color: var(--metric-users); background: var(--metric-users-soft)"><OfficeBuilding /></div>
           <div class="label">用户 / 环境</div>
           <div class="value">{{ overview.user_count || 0 }} <span class="small muted">/ {{ overview.env_count || 0 }}</span></div>
           <div class="hint">运行中环境 {{ overview.running_env_count || 0 }} 个</div>
@@ -95,7 +95,7 @@
           <div class="hint">运行中 {{ runningCount }} 个</div>
         </div>
         <div class="stat-card">
-          <div class="stat-icon" style="color: #059669; background: #ecfdf5"><Coin /></div>
+          <div class="stat-icon" style="color: var(--metric-storage); background: var(--color-success-soft)"><Coin /></div>
           <div class="label">个人资源配额</div>
           <div class="value unit-names">{{ cpuCores(auth.user?.cpu_milli) }} 核 / {{ memGiB(auth.user?.mem_mi) }} GiB</div>
           <div class="hint">存储上限 {{ gi(auth.user?.storage_gi) }} GiB · 研发人员</div>
@@ -119,11 +119,11 @@
             </div>
             <div>
               <span class="small muted">内存 运行中 {{ memGiB(auth.user?.used_mem_mi) }} / {{ memGiB(auth.user?.mem_mi) }} GiB</span>
-              <el-progress :percentage="pct(auth.user?.used_mem_mi, auth.user?.mem_mi)" :stroke-width="6" color="#7c3aed" />
+              <el-progress :percentage="pct(auth.user?.used_mem_mi, auth.user?.mem_mi)" :stroke-width="6" color="var(--metric-mem)" />
             </div>
             <div>
               <span class="small muted">存储 已用 {{ gi(auth.user?.used_storage_gi) }} / {{ gi(auth.user?.storage_gi) }} GiB</span>
-              <el-progress :percentage="pct(auth.user?.used_storage_gi, auth.user?.storage_gi)" :stroke-width="6" color="#059669" />
+              <el-progress :percentage="pct(auth.user?.used_storage_gi, auth.user?.storage_gi)" :stroke-width="6" color="var(--metric-storage)" />
             </div>
           </div>
         </div>
@@ -136,7 +136,7 @@
           <el-table-column prop="username" label="创建人" width="150" />
           <el-table-column label="状态" width="110">
             <template #default="{ row }">
-              <el-tag size="small" :type="statusOf(row.status).type">{{ statusOf(row.status).label }}</el-tag>
+              <EnvStatusTag :status="row.status" />
             </template>
           </el-table-column>
           <el-table-column label="操作" width="100">
@@ -156,7 +156,8 @@ import { useRoute } from 'vue-router'
 import api from '@/api'
 import { onEvent } from '@/ws'
 import { useAuth } from '@/stores/auth'
-import { cpuCores, memGiB, gi, pct, statusOf } from '@/utils'
+import { cpuCores, memGiB, gi, pct } from '@/utils'
+import EnvStatusTag from '@/components/EnvStatusTag.vue'
 
 const auth = useAuth()
 const route = useRoute()
@@ -196,18 +197,18 @@ onBeforeUnmount(() => offEvents())
 .panel-title-row .panel-title { margin-bottom: 14px; }
 .quick-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
 .quick {
-  display: flex; gap: 12px; align-items: center; padding: 16px; border: 1px solid #eef2f7;
-  border-radius: 12px; cursor: pointer; transition: all .15s;
+  display: flex; gap: 12px; align-items: center; padding: 16px; border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg); cursor: pointer; transition: all .15s;
 }
-.quick:hover { border-color: #bfdbfe; background: #f8fbff; transform: translateY(-1px); }
+.quick:hover { border-color: var(--color-accent-border); background: var(--color-accent-soft); transform: translateY(-1px); }
 .quick .el-icon {
   flex: 0 0 42px; width: 42px; height: 42px; font-size: 22px;
-  color: #2563eb; background: #eff6ff; border-radius: 9px;
+  color: var(--color-accent); background: var(--color-accent-soft); border-radius: 9px;
 }
-.quick b { display: block; font-size: 14px; }
-.quick span { font-size: 12px; color: #6b7280; }
-.stat-card .value.unit-names { font-size: 20px; line-height: 1.35; word-break: break-all; }
-.quota-row { border-bottom: 1px solid #f1f5f9; padding: 14px 0; }
+.quick b { display: block; font-size: var(--text-base); }
+.quick span { font-size: var(--text-xs); color: var(--color-muted); }
+.stat-card .value.unit-names { font-size: var(--text-lg); line-height: 1.35; word-break: break-all; }
+.quota-row { border-bottom: 1px solid var(--color-border-subtle); padding: 14px 0; }
 .quota-row:last-child { border-bottom: none; }
 .quota-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
 .quota-bars { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }

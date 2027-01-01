@@ -71,43 +71,52 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, #f0f5ff 0%, #e6f0ff 100%);
+  padding: var(--space-5);
+  background:
+    radial-gradient(680px 420px at 10% -10%, rgba(31, 95, 174, .16), transparent 60%),
+    var(--color-bg);
 }
 
 .autologin-card {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
-  padding: 40px 56px;
-  background: #fff;
-  border-radius: 12px;
-  box-shadow: 0 8px 30px rgba(31, 94, 255, 0.08);
+  gap: var(--space-3);
+  padding: var(--space-10) var(--space-12);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-2);
 }
 
 .spinner {
   width: 36px;
   height: 36px;
-  border: 3px solid #e6edff;
-  border-top-color: #409eff;
+  border: 3px solid var(--color-accent-soft);
+  border-top-color: var(--color-accent);
   border-radius: 50%;
-  animation: spin 0.8s linear infinite;
+  animation: spin .8s linear infinite;
 }
 
 .title {
-  font-size: 16px;
+  font-family: var(--font-display);
+  font-size: var(--text-md);
   font-weight: 600;
-  color: #1f2d3d;
+  color: var(--color-text);
 }
 
 .desc {
-  font-size: 13px;
-  color: #909399;
+  font-size: var(--text-sm);
+  color: var(--color-muted);
 }
 
 @keyframes spin {
   to {
     transform: rotate(360deg);
   }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation: none; }
 }
 </style>

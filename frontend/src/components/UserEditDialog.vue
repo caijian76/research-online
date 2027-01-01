@@ -192,7 +192,7 @@ defineExpose({ openCreate, openEdit, openEditByID })
 </script>
 
 <style scoped>
-.unit { margin-left: 8px; color: #6b7280; font-size: 13px; }
+.unit { margin-left: 8px; color: var(--color-muted); font-size: var(--text-sm); }
 .quota-max { margin-left: 12px; }
 .oauth-hint { margin: -4px 0 14px 100px; line-height: 1.5; }
 </style>

@@ -43,13 +43,13 @@
         <el-table-column label="内存配额 (运行中/上限)" min-width="180">
           <template #default="{ row }">
             <div>{{ memGiB(row.used_mem_mi) }} / {{ memGiB(row.mem_mi) }} GiB</div>
-            <el-progress :percentage="pct(row.used_mem_mi, row.mem_mi)" :stroke-width="4" color="#7c3aed" />
+            <el-progress :percentage="pct(row.used_mem_mi, row.mem_mi)" :stroke-width="4" color="var(--metric-mem)" />
           </template>
         </el-table-column>
         <el-table-column label="存储配额 (已用/上限)" min-width="180">
           <template #default="{ row }">
             <div>{{ gi(row.used_storage_gi) }} / {{ gi(row.storage_gi) }} GiB</div>
-            <el-progress :percentage="pct(row.used_storage_gi, row.storage_gi)" :stroke-width="4" color="#059669" />
+            <el-progress :percentage="pct(row.used_storage_gi, row.storage_gi)" :stroke-width="4" color="var(--metric-storage)" />
           </template>
         </el-table-column>
         <el-table-column label="环境" width="80" align="center">
