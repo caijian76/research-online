@@ -21,8 +21,8 @@ spec:
         node-role.kubernetes.io/control-plane: ""
       containers:
         - name: server
-          # 本地快速迭代 dev 镜像（nerdctl/buildctl 构建并导入 k8s.io containerd）
-          image: docker.io/library/research-platform-backend:dev
+          # GHCR 发版镜像（由 tag 触发的 release-image 工作流构建）
+          image: ghcr.io/caijian76/research-online:1.0.7
           imagePullPolicy: IfNotPresent
           envFrom:
             - configMapRef:
